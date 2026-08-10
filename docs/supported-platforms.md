@@ -12,7 +12,7 @@ Alpha. Apple silicon on macOS 26 or later, using the [Apple container](https://g
 orka --engine container
 ```
 
-No macOS binary is distributed yet; build from source with `cargo build --release`. Intel Macs and earlier macOS releases are not supported, and neither is the bubblewrap backend.
+A pre-built `orka-aarch64-apple-darwin` binary is published with each release. Intel Macs and earlier macOS releases are not supported, and neither is the bubblewrap backend.
 
 The Docker backend is not restricted to Linux either. With Docker Desktop installed and `docker` on `PATH`, `orka --engine docker` should work on macOS; it is untested, and the macOS requirements above apply only to the Apple container backend.
 

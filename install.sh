@@ -318,8 +318,8 @@ if [ "$os" = "darwin" ] && [ "$arch" = "x86_64" ]; then
 fi
 
 # Build the target triple.
-# macOS targets are included for future use; binaries for them are not
-# published yet. When they are, no changes to this script will be needed.
+# Only aarch64-apple-darwin is published for macOS; Intel Macs are not
+# supported and no x86_64-apple-darwin binary exists to download.
 if [ "$os" = "darwin" ]; then
     if [ "$arch" = "aarch64" ]; then
         target="aarch64-apple-darwin"

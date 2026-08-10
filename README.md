@@ -24,6 +24,7 @@ mv orka ~/.local/bin/
 | `orka-x86_64-unknown-linux-musl` | Linux x86\_64 (static) |
 | `orka-aarch64-unknown-linux-gnu` | Linux ARM64 (glibc) |
 | `orka-aarch64-unknown-linux-musl` | Linux ARM64 (static) |
+| `orka-aarch64-apple-darwin` | macOS Apple silicon |
 
 Or build from source; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
