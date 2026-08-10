@@ -1,41 +1,106 @@
 #!/usr/bin/env bash
 #
-# Build all release targets and collect binaries into dist/.
-# All targets are built inside Docker via cross, so the host only needs
-# Docker and cross itself.
+# Build every release artifact by running the platform-specific scripts:
 #
-# Requirements:
-#   - Docker (running)
-#   - cross  (cargo install cross)
+#   build-linux.sh   four Linux targets, cross-compiled in Docker
+#   build-macos.sh   aarch64-apple-darwin, built on a remote Mac
+#
+# The macOS build needs a remote host ($ORKA_BUILD_HOST or --host); without
+# one this script fails rather than producing a partial set, since
+# publish.sh uploads whatever it finds in dist/.  Pass --linux-only to build
+# the Linux targets on their own.
+#
+# Requirements: the union of both scripts' requirements. See each for detail.
 #
 # Usage:
-#   ./scripts/build.sh
-#   DIST=out ./scripts/build.sh   # override output directory
+#   ORKA_BUILD_HOST=mini.local ./scripts/build.sh
+#   ./scripts/build.sh --host mini.local
+#   ./scripts/build.sh --linux-only
+#   ./scripts/build.sh --macos-only --clean
+#   DIST=out ./scripts/build.sh          # override output directory
 
 set -euo pipefail
 
-DIST="${DIST:-dist}"
-mkdir -p "$DIST"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR/.."
 
-command -v cross &>/dev/null || {
-    echo "error: cross not found. Install with: cargo install cross"
-    exit 1
+HOST="${ORKA_BUILD_HOST:-}"
+DIST="${DIST:-dist}"
+DO_LINUX=1
+DO_MACOS=1
+CLEAN=0
+
+usage() {
+    cat <<'EOF'
+Usage: build.sh [OPTIONS]
+
+  --host HOST    Remote Mac for the macOS build (required for that build,
+                 or set $ORKA_BUILD_HOST)
+  --linux-only   Build only the Linux targets
+  --macos-only   Build only the macOS target
+  --clean        Discard the remote build directory before the macOS build
+  -h, --help     Show this message
+
+Output goes to dist/, or to $DIST when set.
+EOF
 }
 
-TARGETS=(
-    x86_64-unknown-linux-gnu
-    x86_64-unknown-linux-musl
-    aarch64-unknown-linux-gnu
-    aarch64-unknown-linux-musl
-)
-
-for target in "${TARGETS[@]}"; do
-    echo "==> $target"
-    cross build --release --target "$target"
-    cp "target/$target/release/orka" "$DIST/orka-$target"
-    echo "   -> $DIST/orka-$target"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --host)
+            HOST="${2:?--host requires a value}"
+            shift 2
+            ;;
+        --linux-only)
+            DO_MACOS=0
+            shift
+            ;;
+        --macos-only)
+            DO_LINUX=0
+            shift
+            ;;
+        --clean)
+            CLEAN=1
+            shift
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "error: unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
 done
 
-echo ""
+[[ "$DO_LINUX" -eq 1 || "$DO_MACOS" -eq 1 ]] || {
+    echo "error: --linux-only and --macos-only are mutually exclusive" >&2
+    exit 2
+}
+
+# Checked up front so a missing host does not surface only after the Linux
+# builds have run.
+if [[ "$DO_MACOS" -eq 1 && -z "$HOST" ]]; then
+    echo "error: no remote host for the macOS build; set \$ORKA_BUILD_HOST," >&2
+    echo "       pass --host, or skip it with --linux-only" >&2
+    exit 2
+fi
+
+if [[ "$DO_LINUX" -eq 1 ]]; then
+    echo "==> Linux targets"
+    DIST="$DIST" "$SCRIPT_DIR/build-linux.sh"
+    echo ""
+fi
+
+if [[ "$DO_MACOS" -eq 1 ]]; then
+    echo "==> macOS target"
+    macos_args=(--host "$HOST")
+    [[ "$CLEAN" -eq 1 ]] && macos_args+=(--clean)
+    DIST="$DIST" "$SCRIPT_DIR/build-macos.sh" "${macos_args[@]}"
+    echo ""
+fi
+
 echo "Artifacts in $DIST/:"
 ls -lh "$DIST/orka-"*
