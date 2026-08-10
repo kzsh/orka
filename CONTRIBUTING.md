@@ -39,7 +39,8 @@ cargo test
 
 | Script | Purpose |
 |---|---|
-| `scripts/build.sh` | Cross-compile all Linux targets into `dist/` (requires Docker and `cross`) |
+| `scripts/build.sh` | Build every release artifact by running the two scripts below (`--linux-only` and `--macos-only` restrict it) |
+| `scripts/build-linux.sh` | Cross-compile the four Linux targets into `dist/` (requires Docker and `cross`) |
 | `scripts/build-macos.sh` | Build the Apple silicon binary on a remote Mac (`ORKA_BUILD_HOST`) |
 | `scripts/mac-cargo.sh` | Run arbitrary cargo commands on that remote Mac |
 | `scripts/gen-licenses.sh` | Regenerate `THIRD_PARTY_LICENSES` (requires `cargo-about`) |
