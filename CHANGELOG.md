@@ -2,6 +2,7 @@
 
 ## latest
 
+- Every file named `.orkashadow` at any depth in a mounted directory is now always shadowed, not just the root one. Each is replaced with the read-only empty stub, so the agent cannot read which paths are hidden and cannot edit a shadow file to weaken its own coverage on a later run. A nested `.orkashadow` is hidden even when it is the only shadow configuration present, which now means each mounted directory is scanned on every run regardless of whether a global or root-level shadow file exists.
 - `THIRD_PARTY_LICENSES` regenerated. It was missing `clap_complete`, `serde_ignored`, `itoa`, and `ryu`, all of which are linked into the released binaries. The license texts printed by `--print-license` are no longer HTML-escaped, and the summary at the top lists each license with the number of crates using it instead of an empty line per license.
 - `orka scratch` is an alias for `orka scratchpad`.
 - Top-level flags are now global and accepted in any position, before or after a subcommand. `orka scratchpad foo --preset gh --dry-run` previously failed with `unexpected argument '--preset' found`; it now behaves the same as `orka --preset gh --dry-run scratchpad foo`. `--preset list` is likewise handled regardless of position.

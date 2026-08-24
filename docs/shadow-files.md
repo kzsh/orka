@@ -12,6 +12,13 @@ There are two kinds of shadow file:
 
 Both use `.gitignore` syntax (thanks [BurntSushi](https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore)). Per-repo patterns are evaluated after global ones and can negate a global match with `!`.
 
+Only the `.orkashadow` at the root of a mounted directory is honored for
+pattern matching. Every file named `.orkashadow` at any depth, however, is
+always shadowed regardless of the patterns: it is replaced with the same empty
+read-only stub. The agent therefore cannot read which paths are hidden, and
+because the stub is mounted read-only it cannot edit a shadow file to weaken
+coverage on a later run.
+
 ## Syntax
 
 The syntax is identical to `.gitignore`. A few common forms:

@@ -17,7 +17,10 @@ type ShadowResult = (Vec<(String, String)>, Option<TempDir>);
 ///    mount only.
 ///
 /// For each file matched by either source, a shadow volume pair
-/// `(empty_source, container_path)` is returned.
+/// `(empty_source, container_path)` is returned.  Additionally, every file
+/// named `.orkashadow` at any depth is always shadowed, independent of the
+/// patterns, so the agent can neither read nor rewrite a shadow file to
+/// weaken its own coverage on a subsequent run.
 ///
 /// All shadow mounts share a single empty regular file as their host-side
 /// source.  The caller must keep the returned `Option<TempDir>` alive until
@@ -41,13 +44,17 @@ pub fn collect_shadow_volumes(
         return Ok((vec![], None));
     }
 
-    // Skip all filesystem work when no shadow configuration exists anywhere.
-    let any_shadow_exists = global_shadow.exists()
-        || dir_volumes
-            .iter()
-            .any(|(host, _)| Path::new(host).join(".orkashadow").exists());
+    // Compute the container-side paths to shadow first; the empty source file
+    // is only created if something actually needs shadowing.  Every mounted
+    // directory is scanned regardless of whether a global or root-level
+    // .orkashadow exists, because a nested .orkashadow must always be hidden
+    // even when it is the only shadow configuration present.
+    let mut container_paths: Vec<String> = Vec::new();
+    for (host, container) in &dir_volumes {
+        container_paths.extend(shadow_targets_for_dir(host, container, global_shadow)?);
+    }
 
-    if !any_shadow_exists {
+    if container_paths.is_empty() {
         return Ok((vec![], None));
     }
 
@@ -57,29 +64,37 @@ pub fn collect_shadow_volumes(
     let tmp = tempfile::tempdir().map_err(|e| format!("failed to create shadow temp dir: {e}"))?;
     let empty = tmp.path().join("empty");
     fs::write(&empty, b"").map_err(|e| format!("failed to create shadow source file: {e}"))?;
+    let source = empty
+        .to_str()
+        .ok_or_else(|| "shadow temp path contains non-UTF-8 characters".to_string())?
+        .to_string();
 
-    let mut shadows: Vec<(String, String)> = Vec::new();
-    for (host, container) in &dir_volumes {
-        shadows.extend(shadows_for_dir(host, container, &empty, global_shadow)?);
-    }
+    let shadows = container_paths
+        .into_iter()
+        .map(|c| (source.clone(), c))
+        .collect();
 
     Ok((shadows, Some(tmp)))
 }
 
-fn shadows_for_dir(
+/// Return the container-side paths that must be shadowed for one mounted
+/// directory.  A path is shadowed when it matches the combined global +
+/// per-repo patterns, or when it is itself an `.orkashadow` file at any depth.
+/// Shadowing every `.orkashadow` unconditionally keeps the agent from reading
+/// which paths are hidden and — because shadow mounts are read-only — from
+/// editing a shadow file to weaken coverage on a later run.
+fn shadow_targets_for_dir(
     host_dir: &str,
     container_dir: &str,
-    empty_source: &Path,
     global_shadow: &Path,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<String>, String> {
     let local_shadow = Path::new(host_dir).join(".orkashadow");
     let has_global = global_shadow.exists();
     let has_local = local_shadow.exists();
 
-    if !has_global && !has_local {
-        return Ok(vec![]);
-    }
-
+    // Build a matcher from whatever pattern sources exist.  With neither, the
+    // matcher matches nothing and only literal `.orkashadow` files are
+    // shadowed by the name check below.
     let mut builder = GitignoreBuilder::new(host_dir);
     // Global patterns are added first so per-repo patterns take precedence
     // (later entries win in gitignore semantics, including negation with !).
@@ -97,19 +112,7 @@ fn shadows_for_dir(
         .build()
         .map_err(|e| format!("{host_dir}/.orkashadow: {e}"))?;
 
-    let source = empty_source
-        .to_str()
-        .ok_or_else(|| "shadow temp path contains non-UTF-8 characters".to_string())?;
-
     let mut result = Vec::new();
-
-    // Always shadow the .orkashadow file itself so the agent cannot read
-    // which paths are being hidden from it.
-    if has_local {
-        let p = Path::new(container_dir).join(".orkashadow");
-        result.push((source.to_string(), p.to_string_lossy().into_owned()));
-    }
-
     for entry in WalkDir::new(host_dir)
         .min_depth(1)
         .into_iter()
@@ -119,17 +122,15 @@ fn shadows_for_dir(
         if !path.is_file() {
             continue;
         }
+        let is_shadow_file = path.file_name().is_some_and(|n| n == ".orkashadow");
         // matched_path_or_any_parents respects directory patterns (e.g. secrets/)
         // so files nested under a matched directory are caught too.
-        if matcher.matched_path_or_any_parents(path, false).is_ignore() {
+        if is_shadow_file || matcher.matched_path_or_any_parents(path, false).is_ignore() {
             let rel = path
                 .strip_prefix(host_dir)
                 .map_err(|e| format!("internal path strip error: {e}"))?;
             let container_path = Path::new(container_dir).join(rel);
-            result.push((
-                source.to_string(),
-                container_path.to_string_lossy().into_owned(),
-            ));
+            result.push(container_path.to_string_lossy().into_owned());
         }
     }
     Ok(result)
@@ -312,6 +313,30 @@ mod tests {
         let shadows = run(&dir);
         assert_eq!(shadows.len(), 1);
         assert!(shadows[0].1.ends_with("/.orkashadow"));
+    }
+
+    #[test]
+    fn nested_orkashadow_is_always_shadowed() {
+        // A shadow file in a subdirectory must be hidden even though only the
+        // root .orkashadow is honored for pattern matching.
+        let dir = make_dir(&[
+            (".orkashadow", ".env\n"),
+            ("sub/.orkashadow", "anything\n"),
+            ("main.rs", "fn main() {}"),
+        ]);
+        let shadows = run(&dir);
+        assert!(shadows.iter().any(|(_, c)| c.ends_with("/.orkashadow")));
+        assert!(shadows.iter().any(|(_, c)| c.ends_with("/sub/.orkashadow")));
+    }
+
+    #[test]
+    fn nested_orkashadow_shadowed_without_root_or_global() {
+        // Even when neither a global nor a root-level shadow file exists, a
+        // lone nested .orkashadow is still hidden and made read-only.
+        let dir = make_dir(&[("sub/.orkashadow", "secret\n"), ("main.rs", "fn main() {}")]);
+        let shadows = run(&dir);
+        assert_eq!(shadows.len(), 1);
+        assert!(shadows[0].1.ends_with("/sub/.orkashadow"));
     }
 
     #[test]
