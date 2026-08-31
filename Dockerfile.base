@@ -1,6 +1,6 @@
 FROM debian:bookworm-slim
 
-ARG BUN_VERSION=1.3.14
+ARG BUN_VERSION=1.4.0
 
 # Revision of the Chromium build Playwright publishes, used on arm64 only.
 # Current values are listed in playwright-core/browsers.json.

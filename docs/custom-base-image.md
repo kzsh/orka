@@ -78,7 +78,7 @@ RUN dnf install -y \
       unzip \
     && dnf clean all
 
-ARG BUN_VERSION=1.3.14
+ARG BUN_VERSION=1.4.0
 
 RUN set -eux && \
     ARCH=$(uname -m) && \
@@ -107,7 +107,7 @@ Start from the same Debian base but skip the agent-browser and Chromium layers:
 ```dockerfile
 FROM debian:bookworm-slim
 
-ARG BUN_VERSION=1.3.14
+ARG BUN_VERSION=1.4.0
 
 ENV DEBIAN_FRONTEND=noninteractive
 
