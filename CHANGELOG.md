@@ -2,6 +2,7 @@
 
 ## latest
 
+- The bubblewrap sandbox no longer bind-mounts `/opt`, which exposed every third-party install tree on the host read-only. An agent installed under `/opt` still runs: its launcher directory and package tree are mounted individually, as they already were for installs outside the system directories.
 - Base image ships bun 1.4.0 instead of 1.3.14. 1.3.14 does not export `markAsUncloneable` from `node:worker_threads`, which undici 8.0.3+ requires, so recent pi releases crashed at startup with `webidl.util.markAsUncloneable is not a function`. Rebuild the base image (`--no-cache`, or delete `orka-base:latest`) to pick it up.
 - Every file named `.orkashadow` at any depth in a mounted directory is now always shadowed, not just the root one. Each is replaced with the read-only empty stub, so the agent cannot read which paths are hidden and cannot edit a shadow file to weaken its own coverage on a later run. A nested `.orkashadow` is hidden even when it is the only shadow configuration present, which now means each mounted directory is scanned on every run regardless of whether a global or root-level shadow file exists.
 - `THIRD_PARTY_LICENSES` regenerated. It was missing `clap_complete`, `serde_ignored`, `itoa`, and `ryu`, all of which are linked into the released binaries. The license texts printed by `--print-license` are no longer HTML-escaped, and the summary at the top lists each license with the number of crates using it instead of an empty line per license.

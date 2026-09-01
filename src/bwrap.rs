@@ -44,9 +44,7 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
     // Read-only system paths.  /usr always exists; everything else is
     // --ro-bind-try to handle distros where /bin is a symlink into /usr.
     ro_bind(&mut cmd, "/usr");
-    for path in [
-        "/lib", "/lib32", "/lib64", "/libx32", "/bin", "/sbin", "/opt",
-    ] {
+    for path in ["/lib", "/lib32", "/lib64", "/libx32", "/bin", "/sbin"] {
         ro_bind_try(&mut cmd, path);
     }
 
@@ -117,7 +115,7 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
 
     // Resolve the agent binary and bind every directory it needs to exec:
     // the launcher itself, the script it points at, and that script's
-    // dependency tree.  Paths already covered by /usr, /opt, etc. are skipped.
+    // dependency tree.  Paths already covered by /usr, /lib, etc. are skipped.
     let binary = resolve_binary(cfg)?;
     for path in binary_mount_paths(&binary) {
         if !is_path_covered(&path) {
@@ -321,7 +319,7 @@ fn is_under(path: &str, ancestor: &str) -> bool {
 /// read-only by the standard bwrap setup (so no additional mount is needed).
 fn is_path_covered(path: &str) -> bool {
     // /lib covers /lib32, /lib64, /libx32 as they all start with "/lib".
-    ["/usr/", "/lib", "/bin", "/sbin", "/opt/"]
+    ["/usr/", "/lib", "/bin", "/sbin"]
         .iter()
         .any(|prefix| path.starts_with(prefix))
 }
@@ -589,8 +587,10 @@ mod tests {
     }
 
     #[test]
-    fn is_path_covered_opt() {
-        assert!(is_path_covered("/opt/pi-bun/bin/pi"));
+    fn is_path_covered_excludes_opt() {
+        // /opt is not bound wholesale; an agent installed there is reached via
+        // the per-binary mounts instead.
+        assert!(!is_path_covered("/opt/pi-bun/bin/pi"));
     }
 
     #[test]
@@ -601,7 +601,7 @@ mod tests {
 
     #[test]
     fn uncovered_binary_gets_extra_ro_bind() {
-        // Binary is in a temp dir (not under /usr, /opt, etc.).
+        // Binary is in a temp dir (not under /usr, /lib, etc.).
         // build_command should emit an --ro-bind for that directory.
         let (cfg, _dir) = make_cfg(Harness::Pi);
         let binary = cfg.harness_binary.as_ref().unwrap().clone();
