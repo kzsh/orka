@@ -20,6 +20,9 @@ opt-level = "z"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 ignore = "0.4"
+# models_overlay reads pi's models.json, which pi itself parses with a repair
+# pass; JSON5 approximates that tolerance (trailing commas, comments, ...).
+json5 = "0.4"
 libc = "0.2"
 noyalib = "0.0.17"
 serde = { version = "1", features = ["derive"] }

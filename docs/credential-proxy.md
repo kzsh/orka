@@ -26,7 +26,7 @@ Before the container starts, orka launches a reverse proxy inside its own proces
 
 Pi does not honor `ANTHROPIC_BASE_URL`/`OPENAI_BASE_URL`: its model catalog pins each SDK's base URL explicitly. For the pi harness, orka instead writes a merged copy of `~/.pi/agent/models.json` with a provider-level `baseUrl` pointing at the proxy for each proxied provider, and bind-mounts it read-only over that path inside the container. The file on the host is never modified, and everything else in it is preserved in the merged copy.
 
-When the route cannot be established — the user's `models.json` already sets a `baseUrl` for a proxied provider (routing the token to an endpoint that expects the real key), or the file is not valid JSON — orka warns and forwards the keys directly for that run.
+When the route cannot be established — the user's `models.json` already sets a `baseUrl` for a proxied provider (routing the token to an endpoint that expects the real key), or the file cannot be parsed — orka warns and forwards the keys directly for that run. The file is read as JSON5 (trailing commas and comments allowed), approximating the repair pass pi applies to it; the merged overlay is written as strict JSON.
 
 ## Reaching the proxy
 

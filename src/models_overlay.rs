@@ -48,12 +48,16 @@ pub fn build(home: &str, proxy: &ProxyEnv) -> Result<(tempfile::TempDir, String,
 /// Merge proxy routes into the user's `models.json` content (`None` when the
 /// file does not exist).  Everything the user configured is preserved; only
 /// `providers.<name>.baseUrl` is added for each proxied provider.
+///
+/// Pi parses this file with a JSON-repair pass, so strict JSON is too narrow;
+/// JSON5 covers the tolerated forms seen in practice (trailing commas,
+/// comments).  The merged output is always strict JSON, which pi accepts.
 fn merge(host_json: Option<&str>, proxy: &ProxyEnv) -> Result<String, String> {
     use serde_json::{json, Value};
 
     let mut root: Value = match host_json {
-        Some(s) => serde_json::from_str(s)
-            .map_err(|e| format!("~/.pi/agent/models.json is not valid JSON ({e})"))?,
+        Some(s) => json5::from_str(s)
+            .map_err(|e| format!("~/.pi/agent/models.json cannot be parsed ({e})"))?,
         None => json!({}),
     };
     let obj = root
@@ -175,8 +179,27 @@ mod tests {
     }
 
     #[test]
-    fn invalid_json_is_an_error() {
-        let err = merge(Some("{nope"), &proxy(true, true)).unwrap_err();
-        assert!(err.contains("not valid JSON"), "{err}");
+    fn trailing_commas_and_comments_are_tolerated() {
+        let user = r#"{
+            // local models
+            "providers": {
+                "ollama": {"baseUrl": "http://localhost:11434/v1"},
+            },
+        }"#;
+        let out = parse(&merge(Some(user), &proxy(true, false)).unwrap());
+        assert_eq!(
+            out["providers"]["ollama"]["baseUrl"],
+            "http://localhost:11434/v1"
+        );
+        assert_eq!(
+            out["providers"]["anthropic"]["baseUrl"],
+            "http://orka-proxy.internal:5000/anthropic"
+        );
+    }
+
+    #[test]
+    fn unparseable_content_is_an_error() {
+        let err = merge(Some("{nope::"), &proxy(true, true)).unwrap_err();
+        assert!(err.contains("cannot be parsed"), "{err}");
     }
 }
