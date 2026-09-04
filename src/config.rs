@@ -46,6 +46,9 @@ pub struct Defaults {
     pub quiet: Option<bool>,
     /// Always keep the container after exit, as if `--preserve-container`.
     pub preserve_container: Option<bool>,
+    /// Always forward provider API keys directly instead of concealing them
+    /// behind the per-run credential proxy, as if `--no-proxy`.
+    pub no_proxy: Option<bool>,
 }
 
 /// Per-harness extra CLI arguments.

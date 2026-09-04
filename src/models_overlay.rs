@@ -1,0 +1,182 @@
+//! Container-scoped `models.json` overlay for the pi harness.
+//!
+//! Pi never consults `ANTHROPIC_BASE_URL`/`OPENAI_BASE_URL`: it constructs
+//! each SDK client with an explicit `baseURL` from its built-in model catalog,
+//! which overrides the env-var default those SDKs would otherwise read.  The
+//! only supported route to the credential proxy is a provider-level `baseUrl`
+//! in `~/.pi/agent/models.json`.
+//!
+//! The user's file is never modified.  A merged copy is written to a temp dir
+//! and bind-mounted read-only over the container path, so only the sandboxed
+//! pi sees the proxy routing.
+
+use std::fs;
+
+use crate::docker::ProxyEnv;
+
+/// Build the overlay file for `proxy`.  Returns the temp dir that owns it
+/// (keep alive until the container exits), the overlay's host path, and the
+/// container path to mount it over.
+///
+/// Errors describe why the proxied keys cannot reach the proxy — an existing
+/// user route or an unreadable file — so the caller can warn and fall back to
+/// direct key forwarding.
+pub fn build(home: &str, proxy: &ProxyEnv) -> Result<(tempfile::TempDir, String, String), String> {
+    let host_path = format!("{home}/.pi/agent/models.json");
+    let host_json = match fs::read_to_string(&host_path) {
+        Ok(s) => Some(s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("cannot read {host_path}: {e}")),
+    };
+    let merged = merge(host_json.as_deref(), proxy)?;
+
+    // The mount destination's parent must exist inside the mounted ~/.pi;
+    // pre-create it host-side (pi creates this directory itself anyway).
+    fs::create_dir_all(format!("{home}/.pi/agent"))
+        .map_err(|e| format!("failed to create {home}/.pi/agent: {e}"))?;
+
+    let tmp = tempfile::tempdir()
+        .map_err(|e| format!("failed to create temp dir for models.json overlay: {e}"))?;
+    let overlay = tmp.path().join("models.json");
+    fs::write(&overlay, merged)
+        .map_err(|e| format!("failed to write models.json overlay: {e}"))?;
+    let overlay = overlay.to_string_lossy().into_owned();
+
+    Ok((tmp, overlay, host_path))
+}
+
+/// Merge proxy routes into the user's `models.json` content (`None` when the
+/// file does not exist).  Everything the user configured is preserved; only
+/// `providers.<name>.baseUrl` is added for each proxied provider.
+fn merge(host_json: Option<&str>, proxy: &ProxyEnv) -> Result<String, String> {
+    use serde_json::{json, Value};
+
+    let mut root: Value = match host_json {
+        Some(s) => serde_json::from_str(s)
+            .map_err(|e| format!("~/.pi/agent/models.json is not valid JSON ({e})"))?,
+        None => json!({}),
+    };
+    let obj = root
+        .as_object_mut()
+        .ok_or("~/.pi/agent/models.json is not a JSON object")?;
+
+    let providers = obj
+        .entry("providers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or("~/.pi/agent/models.json: 'providers' is not a JSON object")?;
+
+    for (name, url) in routes(proxy) {
+        let entry = providers
+            .entry(name)
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(|| {
+                format!("~/.pi/agent/models.json: provider '{name}' is not a JSON object")
+            })?;
+        if let Some(existing) = entry.get("baseUrl") {
+            return Err(format!(
+                "~/.pi/agent/models.json already routes provider '{name}' to {existing}, \
+                 which would bypass the credential proxy"
+            ));
+        }
+        entry.insert("baseUrl".to_string(), json!(url));
+    }
+
+    serde_json::to_string_pretty(&root)
+        .map_err(|e| format!("failed to serialize models.json overlay: {e}"))
+}
+
+/// Proxied provider names with their proxy base URLs, mirroring pi's built-in
+/// catalog values: anthropic's excludes `/v1`, openai's includes it.
+fn routes(proxy: &ProxyEnv) -> Vec<(&'static str, String)> {
+    let mut routes = Vec::new();
+    if proxy.anthropic {
+        routes.push(("anthropic", format!("{}/anthropic", proxy.url)));
+    }
+    if proxy.openai {
+        routes.push(("openai", format!("{}/openai/v1", proxy.url)));
+    }
+    routes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proxy(anthropic: bool, openai: bool) -> ProxyEnv {
+        ProxyEnv {
+            url: "http://orka-proxy.internal:5000".to_string(),
+            token: "tok".to_string(),
+            anthropic,
+            openai,
+        }
+    }
+
+    fn parse(s: &str) -> serde_json::Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn missing_file_yields_minimal_overlay() {
+        let out = parse(&merge(None, &proxy(true, true)).unwrap());
+        assert_eq!(
+            out["providers"]["anthropic"]["baseUrl"],
+            "http://orka-proxy.internal:5000/anthropic"
+        );
+        assert_eq!(
+            out["providers"]["openai"]["baseUrl"],
+            "http://orka-proxy.internal:5000/openai/v1"
+        );
+    }
+
+    #[test]
+    fn only_proxied_providers_are_routed() {
+        let out = parse(&merge(None, &proxy(true, false)).unwrap());
+        assert!(out["providers"].get("openai").is_none());
+    }
+
+    #[test]
+    fn user_configuration_is_preserved() {
+        let user = r#"{
+            "providers": {
+                "ollama": {"baseUrl": "http://localhost:11434/v1"},
+                "anthropic": {"modelOverrides": {"claude-x": {"name": "X"}}}
+            }
+        }"#;
+        let out = parse(&merge(Some(user), &proxy(true, false)).unwrap());
+        assert_eq!(
+            out["providers"]["ollama"]["baseUrl"],
+            "http://localhost:11434/v1"
+        );
+        assert_eq!(
+            out["providers"]["anthropic"]["modelOverrides"]["claude-x"]["name"],
+            "X"
+        );
+        assert_eq!(
+            out["providers"]["anthropic"]["baseUrl"],
+            "http://orka-proxy.internal:5000/anthropic"
+        );
+    }
+
+    #[test]
+    fn existing_user_route_on_a_proxied_provider_is_an_error() {
+        let user = r#"{"providers": {"anthropic": {"baseUrl": "https://gateway.corp/v1"}}}"#;
+        let err = merge(Some(user), &proxy(true, false)).unwrap_err();
+        assert!(err.contains("anthropic"), "{err}");
+        assert!(err.contains("gateway.corp"), "{err}");
+    }
+
+    #[test]
+    fn user_route_on_an_unproxied_provider_is_fine() {
+        let user = r#"{"providers": {"openai": {"baseUrl": "https://gateway.corp/v1"}}}"#;
+        let out = parse(&merge(Some(user), &proxy(true, false)).unwrap());
+        assert_eq!(out["providers"]["openai"]["baseUrl"], "https://gateway.corp/v1");
+    }
+
+    #[test]
+    fn invalid_json_is_an_error() {
+        let err = merge(Some("{nope"), &proxy(true, true)).unwrap_err();
+        assert!(err.contains("not valid JSON"), "{err}");
+    }
+}

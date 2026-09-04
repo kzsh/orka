@@ -27,6 +27,8 @@
 #   verbose         - always pass VERBOSE=1 into the container (true | false)
 #   quiet           - always suppress image build output  (true | false)
 #   preserve-container - keep containers after they exit  (true | false)
+#   no-proxy        - forward provider API keys directly instead of the
+#                     per-run credential proxy            (true | false)
 
 # engine: podman
 # harness: pi
@@ -49,3 +51,4 @@
 # verbose: false
 # quiet: false
 # preserve-container: false
+# no-proxy: false

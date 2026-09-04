@@ -28,6 +28,8 @@ cargo test
 | `src/cli.rs` | Clap definitions: every flag and subcommand |
 | `src/docker.rs` | `RunConfig`, image tag logic, engine command builders |
 | `src/bwrap.rs` | Bubblewrap backend |
+| `src/proxy.rs` | Per-run credential-injecting reverse proxy |
+| `src/models_overlay.rs` | Container-scoped pi `models.json` overlay routing providers to the proxy |
 | `src/config.rs` | `config.yaml` and `environments.yaml` parsing |
 | `src/expand.rs` | `~` and `$VAR` expansion for config values |
 | `src/shadow.rs` | `orkashadow` matching and stub mounts |

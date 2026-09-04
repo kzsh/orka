@@ -9,6 +9,8 @@ mod cli;
 mod config;
 mod docker;
 mod expand;
+mod models_overlay;
+mod proxy;
 mod scratchpad;
 mod shadow;
 
@@ -236,13 +238,45 @@ fn run() -> Result<(), String> {
     // source file and must stay alive until the container exits.  None means
     // no shadow files were found and no temp dir was created.
     let global_shadow = config::global_shadow_path();
-    let (shadow_volumes, _shadow_tmp) = shadow::collect_shadow_volumes(&volumes, &global_shadow)?;
+    let (mut shadow_volumes, _shadow_tmp) = shadow::collect_shadow_volumes(&volumes, &global_shadow)?;
 
     let harness_binary = match cli.harness {
         cli::Harness::Pi => defaults.pi_path,
         cli::Harness::Claude => defaults.claude_path,
         cli::Harness::Codex => defaults.codex_path,
     };
+
+    // Credential proxy, on by default: the listener is owned by its serving
+    // thread, which lives (and dies) with this process, i.e. exactly the
+    // container run.
+    let mut proxy_env = if cli.no_proxy {
+        None
+    } else {
+        start_credential_proxy(cli.engine)?
+    };
+
+    // Pi ignores the *_BASE_URL env vars (its catalog pins each SDK baseURL),
+    // so it is routed to the proxy via a read-only models.json overlay mounted
+    // over ~/.pi/agent/models.json inside the container.  When the user's own
+    // models.json blocks that route, warn and fall back to direct forwarding.
+    // _models_overlay_tmp owns the overlay file and must outlive the run.
+    let mut _models_overlay_tmp: Option<tempfile::TempDir> = None;
+    if cli.harness == cli::Harness::Pi {
+        if let Some(p) = proxy_env.take() {
+            match models_overlay::build(&home, &p) {
+                Ok((tmp, overlay_path, container_path)) => {
+                    shadow_volumes.push((overlay_path, container_path));
+                    _models_overlay_tmp = Some(tmp);
+                    proxy_env = Some(p);
+                }
+                Err(msg) => {
+                    eprintln!(
+                        "orka: warning: {msg}; forwarding provider API keys directly for this run"
+                    );
+                }
+            }
+        }
+    }
 
     let run_cfg = RunConfig {
         engine_binary: cli.engine.binary().to_string(),
@@ -261,6 +295,7 @@ fn run() -> Result<(), String> {
         presets: cli.preset.clone(),
         workdir,
         container_args,
+        proxy: proxy_env,
     };
 
     if cli.engine.is_bwrap() {
@@ -268,6 +303,65 @@ fn run() -> Result<(), String> {
     } else {
         docker::build_and_run(&run_cfg)
     }
+}
+
+/// Start the per-run credential proxy and describe it as container env.
+///
+/// Only providers whose key is present on the host are put behind the proxy;
+/// the container sees the per-run token in their place.  Returns `None` when
+/// there is nothing to conceal or the backend cannot reach a host-side proxy,
+/// in which case keys are forwarded directly as if `--no-proxy` were given.
+fn start_credential_proxy(backend: cli::Backend) -> Result<Option<docker::ProxyEnv>, String> {
+    if backend.is_apple_container() {
+        eprintln!(
+            "orka: note: the credential proxy is not supported with --engine container; \
+             forwarding provider API keys directly"
+        );
+        return Ok(None);
+    }
+
+    let non_empty = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let anthropic_key = non_empty("ANTHROPIC_API_KEY");
+    let openai_key = non_empty("OPENAI_API_KEY");
+    if anthropic_key.is_none() && openai_key.is_none() {
+        return Ok(None);
+    }
+
+    let mut upstreams = Vec::new();
+    if let Some(ref key) = anthropic_key {
+        upstreams.push(proxy::Upstream {
+            prefix: "/anthropic",
+            base: "https://api.anthropic.com".to_string(),
+            header: "x-api-key",
+            value: key.clone(),
+        });
+    }
+    if let Some(ref key) = openai_key {
+        upstreams.push(proxy::Upstream {
+            prefix: "/openai",
+            base: "https://api.openai.com".to_string(),
+            header: "authorization",
+            value: format!("Bearer {key}"),
+        });
+    }
+
+    let token = proxy::generate_token()?;
+    let bind_ip = proxy::resolve_bind_ip(backend.binary(), backend);
+    let p = proxy::start(&bind_ip, token.clone(), upstreams)?;
+
+    // bwrap shares the host network namespace, so loopback works directly;
+    // container engines resolve the alias added via --add-host.
+    let host = if backend.is_bwrap() {
+        "127.0.0.1"
+    } else {
+        "orka-proxy.internal"
+    };
+    Ok(Some(docker::ProxyEnv {
+        url: format!("http://{host}:{}", p.port),
+        token,
+        anthropic: anthropic_key.is_some(),
+        openai: openai_key.is_some(),
+    }))
 }
 
 /// Build a context snippet that is prepended to the agent's task prompt
@@ -490,6 +584,7 @@ fn merge_defaults(cli: &mut Cli, matches: &clap::ArgMatches, defaults: &config::
     cli.verbose |= defaults.verbose.unwrap_or(false);
     cli.quiet |= defaults.quiet.unwrap_or(false);
     cli.preserve_container |= defaults.preserve_container.unwrap_or(false);
+    cli.no_proxy |= defaults.no_proxy.unwrap_or(false);
 }
 
 /// Error text for a preset that is not defined in `environments.yaml`.
@@ -926,10 +1021,11 @@ mod tests {
             verbose: Some(true),
             quiet: Some(true),
             preserve_container: Some(true),
+            no_proxy: Some(true),
             ..Default::default()
         };
         merge_defaults(&mut cli, &matches, &defaults);
-        assert!(cli.no_cache && cli.verbose && cli.quiet && cli.preserve_container);
+        assert!(cli.no_cache && cli.verbose && cli.quiet && cli.preserve_container && cli.no_proxy);
     }
 
     /// A `false` in the config must not undo a flag given on the command line.

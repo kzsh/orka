@@ -6,7 +6,7 @@ Three agent harnesses are supported: [pi](https://pi.earendil.works), [claude-co
 
 Container engine backends (Docker, Podman, and Apple `container` in alpha) build an OCI image on first run and cache it for subsequent runs. The bubblewrap backend skips the image build entirely and runs the agent binary directly on the host.
 
-See [getting started](docs/getting-started.md), [what is orka](docs/what-is-orka.md), [how it works](docs/how-it-works.md), [choosing a backend](docs/choosing-a-backend.md), [writing a preset](docs/writing-a-preset.md), [shell completions](docs/shell-completions.md), [invocations](docs/invocations.md), or [supported platforms](docs/supported-platforms.md) for more details.
+See [getting started](docs/getting-started.md), [what is orka](docs/what-is-orka.md), [how it works](docs/how-it-works.md), [choosing a backend](docs/choosing-a-backend.md), [writing a preset](docs/writing-a-preset.md), [shell completions](docs/shell-completions.md), [invocations](docs/invocations.md), [credential proxy](docs/credential-proxy.md), or [supported platforms](docs/supported-platforms.md) for more details.
 
 ## Install
 
@@ -73,6 +73,7 @@ orka scratchpad
 | `--file` / `-f <FILE>` | Mount a specific file instead of the CWD. Repeatable. |
 | `--harness-version` / `-v` | Pin the agent version to install (pi only). |
 | `--preserve-container` | Keep the container after it exits instead of removing it automatically. |
+| `--no-proxy` | Forward provider API keys directly into the container instead of concealing them behind the per-run [credential proxy](docs/credential-proxy.md). |
 | `--no-cache` | Rebuild the agent image without Docker layer cache. |
 | `--quiet` | Suppress image build output. |
 | `--dry-run` | Print commands without running them. |
@@ -122,7 +123,7 @@ curl -Lo ~/.config/orka/config.yaml \
 | `preset` | Presets applied to every run, as if passed with `--preset`. |
 | `env` | `KEY=VALUE` pairs injected into every run, as if passed with `--env`. |
 | `volume` | Paths mounted on every run, as if passed with `--volume`. |
-| `no-cache`, `verbose`, `quiet`, `preserve-container` | Set the corresponding flag on every run (`true` or `false`). |
+| `no-cache`, `verbose`, `quiet`, `preserve-container`, `no-proxy` | Set the corresponding flag on every run (`true` or `false`). |
 
 A flag supplied on the command line takes precedence over the config file value. `preset`, `env`, and `volume` are additive: command-line values are appended to the configured ones. Boolean keys can only turn a flag on, since the flags have no negated form.
 

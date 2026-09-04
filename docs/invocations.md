@@ -27,6 +27,7 @@
 | `orka --verbose` | `verbose: true` |
 | `orka --quiet` | `quiet: true` |
 | `orka --preserve-container` | `preserve-container: true` |
+| `orka --no-proxy` | `no-proxy: true` |
 | `orka config init` | |
 | `orka config path` | |
 | `orka config completions zsh` | |

@@ -109,8 +109,19 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
     for (key, val) in &cfg.env_vars {
         setenv(&mut cmd, key, val);
     }
-    for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPEN_ROUTER_KEY"] {
-        setenv(&mut cmd, key, &std::env::var(key).unwrap_or_default());
+    // Provider credentials: token + base-URL overrides under the proxy,
+    // host keys forwarded verbatim otherwise (see docker::push_credential_env).
+    match cfg.proxy {
+        Some(ref p) => {
+            for (key, val) in p.env_pairs() {
+                setenv(&mut cmd, &key, &val);
+            }
+        }
+        None => {
+            for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPEN_ROUTER_KEY"] {
+                setenv(&mut cmd, key, &std::env::var(key).unwrap_or_default());
+            }
+        }
     }
 
     // Resolve the agent binary and bind every directory it needs to exec:
@@ -445,6 +456,7 @@ mod tests {
             presets: vec![],
             workdir: "/work".to_string(),
             container_args: vec![],
+            proxy: None,
         };
         (cfg, dir)
     }
@@ -544,6 +556,29 @@ mod tests {
             .windows(3)
             .any(|w| w[0] == "--setenv" && w[1] == "MY_VAR" && w[2] == "hello");
         assert!(found);
+    }
+
+    #[test]
+    fn proxy_env_replaces_host_keys() {
+        let (mut cfg, _dir) = make_cfg(Harness::Pi);
+        cfg.proxy = Some(crate::docker::ProxyEnv {
+            url: "http://127.0.0.1:5000".to_string(),
+            token: "tok".to_string(),
+            anthropic: false,
+            openai: true,
+        });
+        let cmd = build_command(&cfg).unwrap();
+        let found = cmd.windows(3).any(|w| {
+            w[0] == "--setenv"
+                && w[1] == "OPENAI_BASE_URL"
+                && w[2] == "http://127.0.0.1:5000/openai/v1"
+        });
+        assert!(found);
+        assert!(cmd
+            .windows(3)
+            .any(|w| w[0] == "--setenv" && w[1] == "OPENAI_API_KEY" && w[2] == "tok"));
+        assert!(!cmd.iter().any(|a| a == "ANTHROPIC_API_KEY"));
+        assert!(!cmd.iter().any(|a| a == "OPEN_ROUTER_KEY"));
     }
 
     #[test]

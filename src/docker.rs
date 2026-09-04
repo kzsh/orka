@@ -22,6 +22,41 @@ const PI_CONTAINER_NAME: &str = "orka";
 const CLAUDE_CONTAINER_NAME: &str = "orka-claude";
 const CODEX_CONTAINER_NAME: &str = "orka-codex";
 
+/// Credential-proxy settings for a run: the container-visible proxy URL, the
+/// per-run token standing in for real keys, and which providers are behind it.
+pub struct ProxyEnv {
+    /// Base URL of the proxy as reachable from inside the sandbox,
+    /// e.g. `http://orka-proxy.internal:49152`.
+    pub url: String,
+    pub token: String,
+    pub anthropic: bool,
+    pub openai: bool,
+}
+
+impl ProxyEnv {
+    /// Env vars the sandbox receives in place of real provider keys.  Base-URL
+    /// suffixes mirror each SDK's default: Anthropic's excludes `/v1`,
+    /// OpenAI's includes it.  `ORKA_PROXY` lists the proxied key names,
+    /// space-separated, so the entrypoint banner can report each key as
+    /// `proxied` rather than `set`.
+    pub fn env_pairs(&self) -> Vec<(String, String)> {
+        let mut pairs = Vec::new();
+        let mut proxied = Vec::new();
+        if self.anthropic {
+            pairs.push((s("ANTHROPIC_API_KEY"), self.token.clone()));
+            pairs.push((s("ANTHROPIC_BASE_URL"), format!("{}/anthropic", self.url)));
+            proxied.push("ANTHROPIC_API_KEY");
+        }
+        if self.openai {
+            pairs.push((s("OPENAI_API_KEY"), self.token.clone()));
+            pairs.push((s("OPENAI_BASE_URL"), format!("{}/openai/v1", self.url)));
+            proxied.push("OPENAI_API_KEY");
+        }
+        pairs.push((s("ORKA_PROXY"), proxied.join(" ")));
+        pairs
+    }
+}
+
 /// Everything the caller needs to communicate to the build+run sequence.
 pub struct RunConfig {
     /// Binary name of the container engine (e.g. "docker", "podman").
@@ -48,6 +83,9 @@ pub struct RunConfig {
     pub harness_binary: Option<String>,
     pub workdir: String,
     pub container_args: Vec<String>,
+    /// When set, provider keys are replaced by the per-run proxy token and
+    /// base-URL overrides pointing at the credential proxy.
+    pub proxy: Option<ProxyEnv>,
 }
 
 /// Startup banner printed before the image build and container run.
@@ -308,10 +346,7 @@ fn run_pi_command_args(
         cmd.push(format!("{key}={val}"));
     }
 
-    for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPEN_ROUTER_KEY"] {
-        cmd.push(s("--env"));
-        cmd.push(format!("{key}={}", std::env::var(key).unwrap_or_default()));
-    }
+    push_credential_env(&mut cmd, cfg);
 
     if cfg.verbose {
         cmd.push(s("--env"));
@@ -418,10 +453,7 @@ fn run_claude_command_args(
         cmd.push(format!("{key}={val}"));
     }
 
-    for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPEN_ROUTER_KEY"] {
-        cmd.push(s("--env"));
-        cmd.push(format!("{key}={}", std::env::var(key).unwrap_or_default()));
-    }
+    push_credential_env(&mut cmd, cfg);
 
     cmd.push(s("--workdir"));
     cmd.push(cfg.workdir.clone());
@@ -509,10 +541,7 @@ fn run_codex_command_args(
         cmd.push(format!("{key}={val}"));
     }
 
-    for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPEN_ROUTER_KEY"] {
-        cmd.push(s("--env"));
-        cmd.push(format!("{key}={}", std::env::var(key).unwrap_or_default()));
-    }
+    push_credential_env(&mut cmd, cfg);
 
     cmd.push(s("--workdir"));
     cmd.push(cfg.workdir.clone());
@@ -520,6 +549,30 @@ fn run_codex_command_args(
     cmd.extend(cfg.container_args.iter().cloned());
 
     Ok(cmd)
+}
+
+/// Provider credential env vars.  Without the proxy, host keys are forwarded
+/// verbatim.  With it, the container gets the per-run token in place of each
+/// key plus a base-URL override routing that provider through the proxy.
+/// OPEN_ROUTER_KEY has no base-URL env override, so it is forwarded only in
+/// the direct mode and withheld entirely under the proxy.
+fn push_credential_env(cmd: &mut Vec<String>, cfg: &RunConfig) {
+    let mut env = |k: String, v: String| {
+        cmd.push(s("--env"));
+        cmd.push(format!("{k}={v}"));
+    };
+    match cfg.proxy {
+        Some(ref p) => {
+            for (key, val) in p.env_pairs() {
+                env(key, val);
+            }
+        }
+        None => {
+            for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPEN_ROUTER_KEY"] {
+                env(s(key), std::env::var(key).unwrap_or_default());
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -572,6 +625,13 @@ fn push_isolation_args(
 ) {
     if caps.cap_drop {
         cmd.push(s("--cap-drop=ALL"));
+    }
+
+    // The credential proxy listens on the host; `host-gateway` makes the
+    // engine resolve this name to its own gateway so the container can reach
+    // it without orka knowing the address in advance.
+    if cfg.proxy.is_some() {
+        cmd.push(s("--add-host=orka-proxy.internal:host-gateway"));
     }
 
     // Apple's `container` has no --security-opt and rejects unknown flags.
@@ -795,6 +855,7 @@ mod tests {
             harness_binary: None,
             workdir: "/work".to_string(),
             container_args: vec![],
+            proxy: None,
         }
     }
 
@@ -1090,6 +1151,32 @@ mod tests {
         assert!(joined.contains("/tmp/empty:/project/.env:ro"));
         // Regular volumes must not get :ro.
         assert!(!joined.contains(&format!("{pi_dir}:{pi_dir}:ro")));
+    }
+
+    /// With the proxy active, the container must see the token and base-URL
+    /// overrides for configured providers only, no raw host keys, and the
+    /// engine-side host alias for reaching the proxy.
+    #[test]
+    fn proxy_replaces_credentials_and_adds_host_alias() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+        std::fs::create_dir_all(format!("{home}/.pi")).unwrap();
+
+        let mut cfg = make_cfg(Harness::Pi);
+        cfg.proxy = Some(ProxyEnv {
+            url: "http://orka-proxy.internal:5000".to_string(),
+            token: "tok".to_string(),
+            anthropic: true,
+            openai: false,
+        });
+        let cmd = run_pi_command_args("orka:latest", 1000, 1000, ALL_CAPS, &cfg).unwrap();
+
+        assert!(cmd.contains(&"--add-host=orka-proxy.internal:host-gateway".to_string()));
+        assert!(cmd.contains(&"ANTHROPIC_API_KEY=tok".to_string()));
+        assert!(cmd
+            .contains(&"ANTHROPIC_BASE_URL=http://orka-proxy.internal:5000/anthropic".to_string()));
+        assert!(!cmd.iter().any(|a| a.starts_with("OPENAI_API_KEY=")));
+        assert!(!cmd.iter().any(|a| a.starts_with("OPEN_ROUTER_KEY=")));
+        assert!(cmd.contains(&"ORKA_PROXY=ANTHROPIC_API_KEY".to_string()));
     }
 
     #[test]

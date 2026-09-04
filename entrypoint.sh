@@ -7,10 +7,16 @@ echo "Orka: pi"
 echo "====================="
 which pi
 pi --version
-key_status() { [ -n "$1" ] && echo set || echo unset; }
-echo "ANTHROPIC_API_KEY=$(key_status "$ANTHROPIC_API_KEY")"
-echo "OPENAI_API_KEY=$(key_status "$OPENAI_API_KEY")"
-echo "OPEN_ROUTER_KEY=$(key_status "$OPEN_ROUTER_KEY")"
+# ORKA_PROXY lists the key names orka concealed behind its credential proxy;
+# a listed key holds a per-run token, not the real credential.  A key reported
+# `set` is the raw credential, readable by the agent, hence the warning color.
+key_status() { # $1 = key name, $2 = its value
+  case " $ORKA_PROXY " in *" $1 "*) echo proxied; return ;; esac
+  if [ -n "$2" ]; then printf '\033[33mset\033[0m'; else echo unset; fi
+}
+echo "ANTHROPIC_API_KEY=$(key_status ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY")"
+echo "OPENAI_API_KEY=$(key_status OPENAI_API_KEY "$OPENAI_API_KEY")"
+echo "OPEN_ROUTER_KEY=$(key_status OPEN_ROUTER_KEY "$OPEN_ROUTER_KEY")"
 if [[ -n $VERBOSE ]]; then
   echo "--- pi diagnostics ---"
   echo "[user settings]"

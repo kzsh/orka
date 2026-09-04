@@ -115,6 +115,12 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub preserve_container: bool,
 
+    /// Forward provider API keys directly into the container instead of
+    /// concealing them behind the per-run credential proxy. Also restores
+    /// OPEN_ROUTER_KEY forwarding, which the proxy cannot cover.
+    #[arg(long, global = true)]
+    pub no_proxy: bool,
+
     /// Mount only specific files into the container instead of the entire working
     /// directory. Repeatable. Each file is mounted at the same absolute path it
     /// has on the host. The container workdir is set to the invoking directory.
