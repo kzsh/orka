@@ -135,6 +135,7 @@ Uncomment and set any of the supported keys:
 | `engine` | Backend to use: `docker`, `podman`, `container` (alpha), `bubblewrap` |
 | `harness` | Agent harness: `pi`, `claude`, `codex` |
 | `harness-version` | Harness version to install (pi only; pins to a specific release) |
+| `harness-config` | Host directory holding the harness's state, replacing `~/.pi`, `~/.claude`, or `~/.codex` |
 | `pi-path` | Absolute path to the pi binary (bubblewrap backend only) |
 | `claude-path` | Absolute path to the claude binary (bubblewrap backend only) |
 | `codex-path` | Absolute path to the codex binary (bubblewrap backend only) |

@@ -21,6 +21,10 @@ pub struct Defaults {
     pub harness: Option<Harness>,
     /// Default harness version string passed to `--harness-version`.
     pub harness_version: Option<String>,
+    /// Host directory for harness state, as if passed with `--harness-config`.
+    /// One value for whichever harness runs, so it is useful mainly alongside
+    /// a pinned `harness`.
+    pub harness_config: Option<String>,
     /// Explicit path to the pi binary (bwrap backend only).
     /// When absent, pi is located by searching PATH.
     pub pi_path: Option<String>,

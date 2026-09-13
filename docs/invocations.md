@@ -22,6 +22,7 @@
 | `orka --engine bubblewrap` | `engine: bubblewrap` |
 | `orka --harness claude` | `harness: claude` |
 | `orka --harness-version 1.2.3` | `harness-version: "1.2.3"` |
+| `orka --harness-config ~/.pi-fizz` | `harness-config: ~/.pi-fizz` |
 | `orka --harness claude -- --dangerously-skip-permissions` | `harness-args: {claude: [--dangerously-skip-permissions]}` |
 | `orka --no-cache` | `no-cache: true` |
 | `orka --verbose` | `verbose: true` |

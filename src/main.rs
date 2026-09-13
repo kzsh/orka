@@ -238,7 +238,14 @@ fn run() -> Result<(), String> {
     // source file and must stay alive until the container exits.  None means
     // no shadow files were found and no temp dir was created.
     let global_shadow = config::global_shadow_path();
-    let (mut shadow_volumes, _shadow_tmp) = shadow::collect_shadow_volumes(&volumes, &global_shadow)?;
+    let (mut shadow_volumes, _shadow_tmp) =
+        shadow::collect_shadow_volumes(&volumes, &global_shadow)?;
+
+    let harness_config = cli
+        .harness_config
+        .as_deref()
+        .map(expand::expand_value)
+        .map(|p| p.trim_end_matches('/').to_string());
 
     let harness_binary = match cli.harness {
         cli::Harness::Pi => defaults.pi_path,
@@ -263,7 +270,9 @@ fn run() -> Result<(), String> {
     let mut _models_overlay_tmp: Option<tempfile::TempDir> = None;
     if cli.harness == cli::Harness::Pi {
         if let Some(p) = proxy_env.take() {
-            match models_overlay::build(&home, &p) {
+            let (pi_host, pi_sandbox) =
+                docker::harness_state_dir(cli::Harness::Pi, harness_config.as_deref(), &home)?;
+            match models_overlay::build(&pi_host, &pi_sandbox, &p) {
                 Ok((tmp, overlay_path, container_path)) => {
                     shadow_volumes.push((overlay_path, container_path));
                     _models_overlay_tmp = Some(tmp);
@@ -289,6 +298,7 @@ fn run() -> Result<(), String> {
         quiet: cli.quiet,
         preserve_container: cli.preserve_container,
         harness_version: cli.harness_version,
+        harness_config,
         volumes,
         shadow_volumes,
         env_vars,
@@ -552,6 +562,12 @@ fn merge_defaults(cli: &mut Cli, matches: &clap::ArgMatches, defaults: &config::
     if cli.harness_version.is_none() {
         if let Some(ref v) = defaults.harness_version {
             cli.harness_version = Some(v.clone());
+        }
+    }
+
+    if cli.harness_config.is_none() {
+        if let Some(ref v) = defaults.harness_config {
+            cli.harness_config = Some(v.clone());
         }
     }
 
@@ -935,12 +951,14 @@ mod tests {
             engine: Some(cli::Backend::Podman),
             harness: Some(cli::Harness::Claude),
             harness_version: Some("1.2.3".to_string()),
+            harness_config: Some("~/.pi-fizz".to_string()),
             ..Default::default()
         };
         merge_defaults(&mut cli, &matches, &defaults);
         assert_eq!(cli.engine, cli::Backend::Podman);
         assert_eq!(cli.harness, cli::Harness::Claude);
         assert_eq!(cli.harness_version.as_deref(), Some("1.2.3"));
+        assert_eq!(cli.harness_config.as_deref(), Some("~/.pi-fizz"));
     }
 
     #[test]

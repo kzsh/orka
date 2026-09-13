@@ -11,6 +11,9 @@
 #                     `container` is Apple's CLI on macOS; support is alpha
 #   harness         - agent harness to launch          (pi | claude | codex)
 #   harness-version - harness version to install        (e.g. 1.2.3; pi harness only)
+#   harness-config  - host directory holding the harness's state, replacing
+#                     ~/.pi, ~/.claude, or ~/.codex (same as --harness-config);
+#                     applies to whichever harness runs
 #   pi-path         - absolute path to the pi binary    (bubblewrap backend only)
 #   claude-path     - absolute path to the claude binary (bubblewrap backend only)
 #   codex-path      - absolute path to the codex binary  (bubblewrap backend only)
@@ -33,6 +36,7 @@
 # engine: podman
 # harness: pi
 # harness-version: latest
+# harness-config: ~/.pi-fizz
 
 # harness-args:
 #   claude:

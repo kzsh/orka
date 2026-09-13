@@ -111,6 +111,12 @@ pub struct Cli {
     #[arg(long, short = 'v', value_name = "VERSION", global = true)]
     pub harness_version: Option<String>,
 
+    /// Use DIR on the host for the harness's persistent state instead of its
+    /// default (`~/.pi`, `~/.claude`, `~/.codex`).  Created if absent.  Inside
+    /// the sandbox the harness still sees its default location.
+    #[arg(long, value_name = "DIR", global = true)]
+    pub harness_config: Option<String>,
+
     /// Keep the container after it exits instead of removing it automatically.
     #[arg(long, global = true)]
     pub preserve_container: bool,

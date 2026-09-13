@@ -72,6 +72,7 @@ orka scratchpad
 | `--volume <PATH[:CONTAINER_PATH]>` | Mount an extra host path. A bare path is mounted at the same absolute path inside the container. Repeatable. |
 | `--file` / `-f <FILE>` | Mount a specific file instead of the CWD. Repeatable. |
 | `--harness-version` / `-v` | Pin the agent version to install (pi only). |
+| `--harness-config <DIR>` | Use `DIR` on the host for the harness's state instead of `~/.pi`, `~/.claude`, or `~/.codex`. Created if absent; the harness still sees its default path inside the sandbox. |
 | `--preserve-container` | Keep the container after it exits instead of removing it automatically. |
 | `--no-proxy` | Forward provider API keys directly into the container instead of concealing them behind the per-run [credential proxy](docs/credential-proxy.md). |
 | `--no-cache` | Rebuild the agent image without Docker layer cache. |
@@ -118,6 +119,7 @@ curl -Lo ~/.config/orka/config.yaml \
 | `engine` | Default backend: `docker`, `podman`, `container`, `bubblewrap`. |
 | `harness` | Default harness: `pi`, `claude`, `codex`. |
 | `harness-version` | Agent version to install (pi only). |
+| `harness-config` | Host directory holding the harness's state, as if passed with `--harness-config`. |
 | `pi-path`, `claude-path`, `codex-path` | Absolute path to each agent binary. Used only by the bubblewrap backend. |
 | `harness-args` | Extra arguments per harness, forwarded to the agent. |
 | `preset` | Presets applied to every run, as if passed with `--preset`. |

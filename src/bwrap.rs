@@ -59,8 +59,8 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
     cmd.extend([s("--dir"), home.clone()]);
 
     // Agent config directories (created on the host if absent, then rw-mounted).
-    for path in agent_config_paths(cfg, &home)? {
-        cmd.extend([s("--bind"), path.clone(), path]);
+    for (host_path, sandbox_path) in agent_config_paths(cfg, &home)? {
+        cmd.extend([s("--bind"), host_path, sandbox_path]);
     }
 
     // User volumes (rw).
@@ -141,37 +141,15 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
     Ok(cmd)
 }
 
-/// Returns the list of host paths to bind-mount read-write for agent state.
-/// Creates each path on the host if it does not yet exist.
-fn agent_config_paths(cfg: &RunConfig, home: &str) -> Result<Vec<String>, String> {
-    let mut paths: Vec<String> = Vec::new();
+/// Returns `(host_path, sandbox_path)` pairs to bind-mount read-write for
+/// agent state.  Creates each host path if it does not yet exist.  The two
+/// differ only under `--harness-config`.
+fn agent_config_paths(cfg: &RunConfig, home: &str) -> Result<Vec<(String, String)>, String> {
+    let config = cfg.harness_config.as_deref();
+    let mut paths = vec![crate::docker::harness_state_dir(cfg.harness, config, home)?];
 
-    match cfg.harness {
-        Harness::Pi => {
-            let pi_dir = format!("{home}/.pi");
-            fs::create_dir_all(&pi_dir).map_err(|e| format!("failed to create {pi_dir}: {e}"))?;
-            paths.push(pi_dir);
-        }
-        Harness::Claude => {
-            let claude_dir = format!("{home}/.claude");
-            fs::create_dir_all(&claude_dir)
-                .map_err(|e| format!("failed to create {claude_dir}: {e}"))?;
-            paths.push(claude_dir);
-
-            // claude.json is a file; create it if absent before mounting.
-            let claude_json = format!("{home}/.claude.json");
-            if !std::path::Path::new(&claude_json).exists() {
-                fs::write(&claude_json, "{}")
-                    .map_err(|e| format!("failed to create {claude_json}: {e}"))?;
-            }
-            paths.push(claude_json);
-        }
-        Harness::Codex => {
-            let codex_dir = format!("{home}/.codex");
-            fs::create_dir_all(&codex_dir)
-                .map_err(|e| format!("failed to create {codex_dir}: {e}"))?;
-            paths.push(codex_dir);
-        }
+    if cfg.harness == Harness::Claude {
+        paths.push(crate::docker::claude_json_paths(config, home)?);
     }
 
     Ok(paths)
@@ -447,6 +425,7 @@ mod tests {
             verbose: false,
             preserve_container: false,
             harness_version: None,
+            harness_config: None,
             harness_binary: Some(binary.to_string_lossy().into_owned()),
             backend: crate::cli::Backend::Bubblewrap,
             quiet: false,

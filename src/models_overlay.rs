@@ -21,8 +21,16 @@ use crate::docker::ProxyEnv;
 /// Errors describe why the proxied keys cannot reach the proxy — an existing
 /// user route or an unreadable file — so the caller can warn and fall back to
 /// direct key forwarding.
-pub fn build(home: &str, proxy: &ProxyEnv) -> Result<(tempfile::TempDir, String, String), String> {
-    let host_path = format!("{home}/.pi/agent/models.json");
+///
+/// `pi_host_dir` is the host directory holding pi's state (`~/.pi` unless
+/// `--harness-config` redirects it); `pi_sandbox_dir` is where that directory
+/// appears inside the sandbox.
+pub fn build(
+    pi_host_dir: &str,
+    pi_sandbox_dir: &str,
+    proxy: &ProxyEnv,
+) -> Result<(tempfile::TempDir, String, String), String> {
+    let host_path = format!("{pi_host_dir}/agent/models.json");
     let host_json = match fs::read_to_string(&host_path) {
         Ok(s) => Some(s),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -30,19 +38,18 @@ pub fn build(home: &str, proxy: &ProxyEnv) -> Result<(tempfile::TempDir, String,
     };
     let merged = merge(host_json.as_deref(), proxy)?;
 
-    // The mount destination's parent must exist inside the mounted ~/.pi;
+    // The mount destination's parent must exist inside the mounted pi dir;
     // pre-create it host-side (pi creates this directory itself anyway).
-    fs::create_dir_all(format!("{home}/.pi/agent"))
-        .map_err(|e| format!("failed to create {home}/.pi/agent: {e}"))?;
+    fs::create_dir_all(format!("{pi_host_dir}/agent"))
+        .map_err(|e| format!("failed to create {pi_host_dir}/agent: {e}"))?;
 
     let tmp = tempfile::tempdir()
         .map_err(|e| format!("failed to create temp dir for models.json overlay: {e}"))?;
     let overlay = tmp.path().join("models.json");
-    fs::write(&overlay, merged)
-        .map_err(|e| format!("failed to write models.json overlay: {e}"))?;
+    fs::write(&overlay, merged).map_err(|e| format!("failed to write models.json overlay: {e}"))?;
     let overlay = overlay.to_string_lossy().into_owned();
 
-    Ok((tmp, overlay, host_path))
+    Ok((tmp, overlay, format!("{pi_sandbox_dir}/agent/models.json")))
 }
 
 /// Merge proxy routes into the user's `models.json` content (`None` when the
@@ -175,7 +182,10 @@ mod tests {
     fn user_route_on_an_unproxied_provider_is_fine() {
         let user = r#"{"providers": {"openai": {"baseUrl": "https://gateway.corp/v1"}}}"#;
         let out = parse(&merge(Some(user), &proxy(true, false)).unwrap());
-        assert_eq!(out["providers"]["openai"]["baseUrl"], "https://gateway.corp/v1");
+        assert_eq!(
+            out["providers"]["openai"]["baseUrl"],
+            "https://gateway.corp/v1"
+        );
     }
 
     #[test]

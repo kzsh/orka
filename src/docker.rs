@@ -69,6 +69,9 @@ pub struct RunConfig {
     pub quiet: bool,
     pub preserve_container: bool,
     pub harness_version: Option<String>,
+    /// Host directory to use for the harness's persistent state in place of its
+    /// default (`~/.pi`, `~/.claude`, `~/.codex`).
+    pub harness_config: Option<String>,
     /// Resolved `(host_path, container_path)` volume pairs.
     pub volumes: Vec<(String, String)>,
     /// Read-only shadow volumes: each is mounted `:ro` over a sensitive path
@@ -86,6 +89,45 @@ pub struct RunConfig {
     /// When set, provider keys are replaced by the per-run proxy token and
     /// base-URL overrides pointing at the credential proxy.
     pub proxy: Option<ProxyEnv>,
+}
+
+/// Host and sandbox paths for the harness's persistent state.
+///
+/// `--harness-config` redirects the host side only: the sandbox always sees
+/// the harness's default directory, so the harness itself needs no
+/// reconfiguration.  The host directory is created if absent.
+pub fn harness_state_dir(
+    harness: Harness,
+    harness_config: Option<&str>,
+    home: &str,
+) -> Result<(String, String), String> {
+    let container = match harness {
+        Harness::Pi => format!("{home}/.pi"),
+        Harness::Claude => format!("{home}/.claude"),
+        Harness::Codex => format!("{home}/.codex"),
+    };
+    let host = harness_config.map_or_else(|| container.clone(), str::to_string);
+    fs::create_dir_all(&host).map_err(|e| format!("failed to create {host}: {e}"))?;
+    Ok((host, container))
+}
+
+/// Host and sandbox paths for claude's `claude.json` preferences file.  Under
+/// `--harness-config` it lives inside the alternate directory as
+/// `claude.json`.  Created if absent: a bind mount of a missing file would
+/// otherwise make the engine create a directory in its place.
+pub fn claude_json_paths(
+    harness_config: Option<&str>,
+    home: &str,
+) -> Result<(String, String), String> {
+    let container = format!("{home}/.claude.json");
+    let host = match harness_config {
+        Some(dir) => format!("{dir}/claude.json"),
+        None => container.clone(),
+    };
+    if !std::path::Path::new(&host).exists() {
+        fs::write(&host, "{}").map_err(|e| format!("failed to create {host}: {e}"))?;
+    }
+    Ok((host, container))
 }
 
 /// Startup banner printed before the image build and container run.
@@ -315,8 +357,8 @@ fn run_pi_command_args(
     cfg: &RunConfig,
 ) -> Result<Vec<String>, String> {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
-    let pi_dir = format!("{home}/.pi");
-    fs::create_dir_all(&pi_dir).map_err(|e| format!("failed to create {pi_dir}: {e}"))?;
+    let (pi_host, pi_container) =
+        harness_state_dir(Harness::Pi, cfg.harness_config.as_deref(), &home)?;
 
     let mut cmd = vec![
         cfg.engine_binary.clone(),
@@ -331,7 +373,7 @@ fn run_pi_command_args(
 
     // Pi config/data dir is always mounted so settings persist across runs.
     cmd.push(s("--volume"));
-    cmd.push(format!("{pi_dir}:{pi_dir}"));
+    cmd.push(format!("{pi_host}:{pi_container}"));
 
     for (host, container) in &cfg.volumes {
         cmd.push(s("--volume"));
@@ -408,17 +450,9 @@ fn run_claude_command_args(
     cfg: &RunConfig,
 ) -> Result<Vec<String>, String> {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
-    let claude_dir = format!("{home}/.claude");
-    fs::create_dir_all(&claude_dir).map_err(|e| format!("failed to create {claude_dir}: {e}"))?;
-
-    // claude.json holds user preferences (theme, model, etc.).  It is a file,
-    // not a directory, so we must ensure it exists before bind-mounting it —
-    // Docker would create it as a directory otherwise.
-    let claude_json = format!("{home}/.claude.json");
-    if !std::path::Path::new(&claude_json).exists() {
-        fs::write(&claude_json, "{}")
-            .map_err(|e| format!("failed to create {claude_json}: {e}"))?;
-    }
+    let (claude_host, claude_container) =
+        harness_state_dir(Harness::Claude, cfg.harness_config.as_deref(), &home)?;
+    let (json_host, json_container) = claude_json_paths(cfg.harness_config.as_deref(), &home)?;
 
     let mut cmd = vec![
         cfg.engine_binary.clone(),
@@ -433,12 +467,12 @@ fn run_claude_command_args(
 
     // Claude config/data dir is always mounted so conversation history persists.
     cmd.push(s("--volume"));
-    cmd.push(format!("{claude_dir}:{claude_dir}"));
+    cmd.push(format!("{claude_host}:{claude_container}"));
 
     // claude.json holds user preferences (theme, model, etc.) and must be
     // mounted as a file so changes made inside the container are written back.
     cmd.push(s("--volume"));
-    cmd.push(format!("{claude_json}:{claude_json}"));
+    cmd.push(format!("{json_host}:{json_container}"));
 
     for (host, container) in &cfg.volumes {
         cmd.push(s("--volume"));
@@ -510,8 +544,8 @@ fn run_codex_command_args(
     cfg: &RunConfig,
 ) -> Result<Vec<String>, String> {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
-    let codex_dir = format!("{home}/.codex");
-    fs::create_dir_all(&codex_dir).map_err(|e| format!("failed to create {codex_dir}: {e}"))?;
+    let (codex_host, codex_container) =
+        harness_state_dir(Harness::Codex, cfg.harness_config.as_deref(), &home)?;
 
     let mut cmd = vec![
         cfg.engine_binary.clone(),
@@ -526,7 +560,7 @@ fn run_codex_command_args(
 
     // Codex config/data dir is always mounted so settings and history persist.
     cmd.push(s("--volume"));
-    cmd.push(format!("{codex_dir}:{codex_dir}"));
+    cmd.push(format!("{codex_host}:{codex_container}"));
 
     for (host, container) in &cfg.volumes {
         cmd.push(s("--volume"));
@@ -871,6 +905,7 @@ mod tests {
             quiet: false,
             preserve_container: false,
             harness_version: None,
+            harness_config: None,
             volumes: vec![],
             shadow_volumes: vec![],
             env_vars: vec![],
@@ -958,6 +993,48 @@ mod tests {
         let cfg = make_cfg(Harness::Pi);
         let cmd = run_pi_command_args("orka:latest", 1000, 1000, ALL_CAPS, &cfg).unwrap();
         assert!(!cmd.contains(&"--userns=keep-id".to_string()));
+    }
+
+    /// `--harness-config` redirects the host side of the state mount while the
+    /// container path stays at the harness default, and creates the directory.
+    #[test]
+    fn harness_config_redirects_host_side_of_state_mount() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+        let alt = tempfile::tempdir().unwrap();
+        let alt_pi = alt.path().join("pi-fizz").to_string_lossy().into_owned();
+
+        let mut cfg = make_cfg(Harness::Pi);
+        cfg.harness_config = Some(alt_pi.clone());
+        let cmd = run_pi_command_args("orka:latest", 1000, 1000, ALL_CAPS, &cfg).unwrap();
+
+        assert!(std::path::Path::new(&alt_pi).is_dir());
+        assert!(
+            cmd.contains(&format!("{alt_pi}:{home}/.pi")),
+            "expected redirected pi mount: {cmd:?}"
+        );
+    }
+
+    /// Claude's preferences file follows the alternate directory and is mounted
+    /// back over the default `~/.claude.json` path.
+    #[test]
+    fn harness_config_moves_claude_json_into_the_alternate_dir() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+        let alt = tempfile::tempdir().unwrap();
+        let alt_claude = alt
+            .path()
+            .join("claude-fizz")
+            .to_string_lossy()
+            .into_owned();
+
+        let mut cfg = make_cfg(Harness::Claude);
+        cfg.harness_config = Some(alt_claude.clone());
+        let cmd =
+            run_claude_command_args("orka-claude:latest", 1000, 1000, ALL_CAPS, &cfg).unwrap();
+
+        assert!(
+            cmd.contains(&format!("{alt_claude}/claude.json:{home}/.claude.json")),
+            "expected redirected claude.json mount: {cmd:?}"
+        );
     }
 
     /// An engine that accepts every optional sandbox flag.
