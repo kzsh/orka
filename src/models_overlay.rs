@@ -14,6 +14,27 @@ use std::fs;
 
 use crate::docker::ProxyEnv;
 
+/// Why the overlay could not be built.  The distinction decides whether the
+/// run may continue: only a configuration conflict is something the user
+/// authored, and continuing past it forwards the real provider keys into the
+/// sandbox.
+#[derive(Debug)]
+pub enum BuildError {
+    /// The user's own `models.json` blocks proxy routing.
+    Config(String),
+    /// The pi state directory cannot be read or written — ownership,
+    /// permissions, or a path that is not a directory.
+    Environment(String),
+}
+
+impl BuildError {
+    pub fn message(&self) -> &str {
+        match self {
+            BuildError::Config(m) | BuildError::Environment(m) => m,
+        }
+    }
+}
+
 /// Build the overlay file for `proxy`.  Returns the temp dir that owns it
 /// (keep alive until the container exits), the overlay's host path, and the
 /// container path to mount it over.
@@ -29,24 +50,34 @@ pub fn build(
     pi_host_dir: &str,
     pi_sandbox_dir: &str,
     proxy: &ProxyEnv,
-) -> Result<(tempfile::TempDir, String, String), String> {
+) -> Result<(tempfile::TempDir, String, String), BuildError> {
     let host_path = format!("{pi_host_dir}/agent/models.json");
     let host_json = match fs::read_to_string(&host_path) {
         Ok(s) => Some(s),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("cannot read {host_path}: {e}")),
+        Err(e) => {
+            return Err(BuildError::Environment(format!(
+                "cannot read {host_path}: {e}"
+            )))
+        }
     };
-    let merged = merge(host_json.as_deref(), proxy)?;
+    let merged = merge(host_json.as_deref(), proxy).map_err(BuildError::Config)?;
 
     // The mount destination's parent must exist inside the mounted pi dir;
     // pre-create it host-side (pi creates this directory itself anyway).
-    fs::create_dir_all(format!("{pi_host_dir}/agent"))
-        .map_err(|e| format!("failed to create {pi_host_dir}/agent: {e}"))?;
+    fs::create_dir_all(format!("{pi_host_dir}/agent")).map_err(|e| {
+        BuildError::Environment(format!("failed to create {pi_host_dir}/agent: {e}"))
+    })?;
 
-    let tmp = tempfile::tempdir()
-        .map_err(|e| format!("failed to create temp dir for models.json overlay: {e}"))?;
+    let tmp = tempfile::tempdir().map_err(|e| {
+        BuildError::Environment(format!(
+            "failed to create temp dir for models.json overlay: {e}"
+        ))
+    })?;
     let overlay = tmp.path().join("models.json");
-    fs::write(&overlay, merged).map_err(|e| format!("failed to write models.json overlay: {e}"))?;
+    fs::write(&overlay, merged).map_err(|e| {
+        BuildError::Environment(format!("failed to write models.json overlay: {e}"))
+    })?;
     let overlay = overlay.to_string_lossy().into_owned();
 
     Ok((tmp, overlay, format!("{pi_sandbox_dir}/agent/models.json")))
@@ -204,6 +235,23 @@ mod tests {
         assert_eq!(
             out["providers"]["anthropic"]["baseUrl"],
             "http://orka-proxy.internal:5000/anthropic"
+        );
+    }
+
+    /// A state directory orka cannot traverse is an environment fault, not a
+    /// configuration conflict: the caller aborts on the former and forwards
+    /// raw provider keys on the latter.
+    #[test]
+    fn unreadable_state_dir_is_an_environment_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let not_a_dir = dir.path().join("pi");
+        fs::write(&not_a_dir, "").unwrap();
+        let pi_dir = not_a_dir.to_string_lossy().into_owned();
+
+        let err = build(&pi_dir, "/home/u/.pi", &proxy(true, false)).unwrap_err();
+        assert!(
+            matches!(err, BuildError::Environment(_)),
+            "expected environment error, got {err:?}"
         );
     }
 

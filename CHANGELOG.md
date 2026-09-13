@@ -2,6 +2,8 @@
 
 ## latest
 
+- A pi state directory that orka cannot read or write now aborts the run instead of falling back to direct key forwarding. Building the `models.json` overlay failed for reasons unrelated to the user's configuration — a root- or subuid-owned `~/.pi`, or a path that is not a directory — and the fallback handed the real `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` to the agent with only a warning. The fallback still applies when the user's own `models.json` blocks proxy routing, which is a configuration choice; `--no-proxy` remains the way to ask for direct forwarding.
+
 - `--harness-config <DIR>` uses `DIR` on the host for the harness's persistent state in place of `~/.pi`, `~/.claude`, or `~/.codex`. The directory is created if absent and is mounted at the harness's default path inside the sandbox, so the harness needs no reconfiguration. For claude, `claude.json` is read from and written to `DIR/claude.json`. Applies to every backend, including bubblewrap. `config.yaml` accepts a matching `harness-config` key, applied to whichever harness runs.
 
 - A failed image build under `--engine container` now prints a note about recreating the builder (`container builder delete --force && container builder start`). Apple's builder image lives in the same store as user images, so `container image prune` can remove it, after which builds fail with an unexplained `input/output error` on a `/tmp` path.

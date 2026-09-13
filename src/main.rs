@@ -266,6 +266,9 @@ fn run() -> Result<(), String> {
     // so it is routed to the proxy via a read-only models.json overlay mounted
     // over ~/.pi/agent/models.json inside the container.  When the user's own
     // models.json blocks that route, warn and fall back to direct forwarding.
+    // A state directory orka cannot read or write aborts the run instead:
+    // falling back there would silently hand the real keys to the agent for a
+    // reason the user never chose.
     // _models_overlay_tmp owns the overlay file and must outlive the run.
     let mut _models_overlay_tmp: Option<tempfile::TempDir> = None;
     if cli.harness == cli::Harness::Pi {
@@ -278,7 +281,17 @@ fn run() -> Result<(), String> {
                     _models_overlay_tmp = Some(tmp);
                     proxy_env = Some(p);
                 }
-                Err(msg) => {
+                Err(models_overlay::BuildError::Environment(msg)) => {
+                    return Err(format!(
+                        "{msg}\n\
+                         refusing to run: the credential proxy cannot be set up, and continuing \
+                         would forward your provider API keys into the sandbox.\n\
+                         Fix the directory's ownership and permissions, or pass --no-proxy to \
+                         accept direct key forwarding."
+                    ));
+                }
+                Err(err) => {
+                    let msg = err.message();
                     eprintln!(
                         "orka: warning: {msg}; forwarding provider API keys directly for this run"
                     );
