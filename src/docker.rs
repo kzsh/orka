@@ -238,9 +238,9 @@ pub fn build_and_run(cfg: &RunConfig) -> Result<(), String> {
     }
 
     if let Some(ref cmd) = base_build {
-        exec(cmd)?;
+        exec_build(cmd, cfg.backend)?;
     }
-    exec(&main_build)?;
+    exec_build(&main_build, cfg.backend)?;
     exec(&run_cmd)?;
 
     Ok(())
@@ -719,6 +719,29 @@ fn exec(args: &[String]) -> Result<(), String> {
             status.code().unwrap_or(-1)
         ))
     }
+}
+
+/// Run an image build, adding a backend-specific note when it fails.
+fn exec_build(args: &[String], backend: Backend) -> Result<(), String> {
+    exec(args).map_err(|e| match build_failure_hint(backend) {
+        Some(hint) => format!("{e}\n{hint}"),
+        None => e,
+    })
+}
+
+/// Apple's builder runs from an image in the same store as user images, so
+/// `container image prune` can delete what the running builder is backed by;
+/// subsequent builds fail reading the builder's scratch files.  The engine
+/// reports this as an I/O error on a `/tmp` path with no further context, and
+/// build output is streamed straight to the terminal rather than captured, so
+/// the note is attached to every failed build on this backend.
+fn build_failure_hint(backend: Backend) -> Option<String> {
+    backend.is_apple_container().then(|| {
+        "note: if the failure above is an input/output error on a /tmp path, the \
+         builder was likely removed by `container image prune`; recreate it with \
+         `container builder delete --force && container builder start`"
+            .to_string()
+    })
 }
 
 fn print_dry_run(label: &str, args: &[String]) {
