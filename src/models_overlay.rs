@@ -55,11 +55,20 @@ pub fn build(
     let host_json = read_host_models(&host_path)?;
     let merged = merge(host_json.as_deref(), proxy).map_err(BuildError::Config)?;
 
-    // The mount destination's parent must exist inside the mounted pi dir;
-    // pre-create it host-side (pi creates this directory itself anyway).
+    // The mount destination and its parent must exist inside the mounted pi
+    // dir; pre-create both host-side (pi creates the directory itself anyway).
+    // The empty file matters because the state directory is itself a bind
+    // mount: an absent destination is created by the OCI runtime as root
+    // inside the user namespace, which writes a subuid-owned 0700 file back
+    // onto the host.  Creating it here keeps it owned by the invoking user,
+    // and a zero-byte file is read back as no configuration at all.
     fs::create_dir_all(format!("{pi_host_dir}/agent")).map_err(|e| {
         BuildError::Environment(format!("failed to create {pi_host_dir}/agent: {e}"))
     })?;
+    if !std::path::Path::new(&host_path).exists() {
+        fs::write(&host_path, "")
+            .map_err(|e| BuildError::Environment(format!("failed to create {host_path}: {e}")))?;
+    }
 
     let tmp = tempfile::tempdir().map_err(|e| {
         BuildError::Environment(format!(
@@ -298,6 +307,19 @@ mod tests {
             out["providers"]["anthropic"]["baseUrl"],
             "http://orka-proxy.internal:5000/anthropic"
         );
+    }
+
+    /// The mount destination is created host-side so the OCI runtime does not
+    /// create it as root inside the user namespace.
+    #[test]
+    fn missing_destination_is_created_as_an_empty_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let pi_dir = dir.path().to_string_lossy().into_owned();
+
+        build(&pi_dir, "/home/u/.pi", &proxy(true, false)).unwrap();
+
+        let dest = dir.path().join("agent/models.json");
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "");
     }
 
     #[test]

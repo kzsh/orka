@@ -2,6 +2,7 @@
 
 ## latest
 
+- The `models.json` mount destination is created host-side as an empty file before the container starts, so the OCI runtime no longer creates it as root inside the user namespace and writes a subuid-owned 0700 file back into the bind-mounted state directory.
 - An empty `models.json` is treated as an absent one, including when orka cannot read it. The OCI runtime creates a missing bind-mount destination as root inside the user namespace, so the first proxied run leaves a zero-byte file owned by a subuid at `<state-dir>/agent/models.json`; under `--harness-config` that made every later run fail to read it. `stat` on the stub still succeeds because the parent directory belongs to the invoking user, so a real file whose contents are withheld still aborts the run.
 
 - The environment context snippet is now prepended to the task prompt rather than to the first argument after `--`. `orka -- -p "task"` produced a single argument `"<snippet>\n\n-p"` followed by the prompt, which the harness parsed as an unknown option. The snippet attaches to the last argument when that argument is not itself an option; a `--` list made only of options is left untouched.
