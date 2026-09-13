@@ -2,6 +2,8 @@
 
 ## latest
 
+- An empty `models.json` is treated as an absent one, including when orka cannot read it. The OCI runtime creates a missing bind-mount destination as root inside the user namespace, so the first proxied run leaves a zero-byte file owned by a subuid at `<state-dir>/agent/models.json`; under `--harness-config` that made every later run fail to read it. `stat` on the stub still succeeds because the parent directory belongs to the invoking user, so a real file whose contents are withheld still aborts the run.
+
 - The environment context snippet is now prepended to the task prompt rather than to the first argument after `--`. `orka -- -p "task"` produced a single argument `"<snippet>\n\n-p"` followed by the prompt, which the harness parsed as an unknown option. The snippet attaches to the last argument when that argument is not itself an option; a `--` list made only of options is left untouched.
 
 - A pi state directory that orka cannot read or write now aborts the run instead of falling back to direct key forwarding. Building the `models.json` overlay failed for reasons unrelated to the user's configuration — a root- or subuid-owned `~/.pi`, or a path that is not a directory — and the fallback handed the real `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` to the agent with only a warning. The fallback still applies when the user's own `models.json` blocks proxy routing, which is a configuration choice; `--no-proxy` remains the way to ask for direct forwarding.

@@ -52,15 +52,7 @@ pub fn build(
     proxy: &ProxyEnv,
 ) -> Result<(tempfile::TempDir, String, String), BuildError> {
     let host_path = format!("{pi_host_dir}/agent/models.json");
-    let host_json = match fs::read_to_string(&host_path) {
-        Ok(s) => Some(s),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(BuildError::Environment(format!(
-                "cannot read {host_path}: {e}"
-            )))
-        }
-    };
+    let host_json = read_host_models(&host_path)?;
     let merged = merge(host_json.as_deref(), proxy).map_err(BuildError::Config)?;
 
     // The mount destination's parent must exist inside the mounted pi dir;
@@ -81,6 +73,29 @@ pub fn build(
     let overlay = overlay.to_string_lossy().into_owned();
 
     Ok((tmp, overlay, format!("{pi_sandbox_dir}/agent/models.json")))
+}
+
+/// Read the user's `models.json`, returning `None` when there is nothing to
+/// merge.
+///
+/// An empty file counts as nothing, including one orka cannot read: the OCI
+/// runtime creates a missing bind-mount destination as root inside the user
+/// namespace before the container starts, so a previous run leaves a zero-byte
+/// stub owned by a subuid at this path.  `stat` still succeeds on it because
+/// the parent directory belongs to the invoking user, which distinguishes the
+/// stub from a real file whose contents are being withheld.
+fn read_host_models(host_path: &str) -> Result<Option<String>, BuildError> {
+    match fs::read_to_string(host_path) {
+        Ok(s) if s.trim().is_empty() => Ok(None),
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => match fs::metadata(host_path) {
+            Ok(m) if m.len() == 0 => Ok(None),
+            _ => Err(BuildError::Environment(format!(
+                "cannot read {host_path}: {e}"
+            ))),
+        },
+    }
 }
 
 /// Merge proxy routes into the user's `models.json` content (`None` when the
@@ -252,6 +267,36 @@ mod tests {
         assert!(
             matches!(err, BuildError::Environment(_)),
             "expected environment error, got {err:?}"
+        );
+    }
+
+    /// The OCI runtime's zero-byte, subuid-owned bind-mount stub must not
+    /// abort the next run: it carries no configuration, so it is treated as an
+    /// absent file.
+    #[test]
+    fn unreadable_empty_stub_is_treated_as_absent() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let agent = dir.path().join("agent");
+        fs::create_dir_all(&agent).unwrap();
+        let stub = agent.join("models.json");
+        fs::write(&stub, "").unwrap();
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Running as root defeats the permission bits; the case under test
+        // cannot occur there.
+        if fs::read_to_string(&stub).is_ok() {
+            return;
+        }
+
+        let pi_dir = dir.path().to_string_lossy().into_owned();
+        let (_tmp, overlay, _container) =
+            build(&pi_dir, "/home/u/.pi", &proxy(true, false)).unwrap();
+        let out = parse(&fs::read_to_string(overlay).unwrap());
+        assert_eq!(
+            out["providers"]["anthropic"]["baseUrl"],
+            "http://orka-proxy.internal:5000/anthropic"
         );
     }
 
