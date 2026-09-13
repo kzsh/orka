@@ -160,7 +160,7 @@ fn run() -> Result<(), String> {
         if let Some(snippet) =
             prompt_context_snippet(use_tmp, scratchpad_name.as_deref(), &mounted_files)
         {
-            container_args[0] = format!("{snippet}\n\n{}", container_args[0]);
+            container_args = inject_prompt_context(&snippet, container_args);
         }
     }
 
@@ -639,6 +639,20 @@ fn unknown_preset_error(
     msg
 }
 
+/// Prepend `snippet` to the task prompt among the arguments forwarded after
+/// `--`.  The prompt is the last argument for all three harnesses, and it is
+/// only a prompt when it is not itself an option, so `orka -- -p "task"`
+/// attaches the snippet to `task` rather than to `-p`.  Arguments ending in an
+/// option carry no prompt and are returned unchanged.
+fn inject_prompt_context(snippet: &str, mut container_args: Vec<String>) -> Vec<String> {
+    if let Some(last) = container_args.last_mut() {
+        if !last.starts_with('-') {
+            *last = format!("{snippet}\n\n{last}");
+        }
+    }
+    container_args
+}
+
 /// Place configured harness arguments ahead of the arguments the user passed
 /// after `--`, so a trailing prompt stays trailing.
 fn prepend_harness_args(extra: &[String], container_args: Vec<String>) -> Vec<String> {
@@ -1069,6 +1083,24 @@ mod tests {
         };
         merge_defaults(&mut cli, &matches, &defaults);
         assert!(cli.verbose);
+    }
+
+    /// The snippet belongs on the prompt, not on whatever option happens to
+    /// come first: `orka -- -p "task"` used to yield a single argument
+    /// `"<snippet>\n\n-p"` followed by the prompt, which the harness read as an
+    /// unknown option.
+    #[test]
+    fn prompt_context_attaches_to_the_prompt_not_a_leading_flag() {
+        let args = vec!["-p".to_string(), "do the thing".to_string()];
+        let out = inject_prompt_context("CONTEXT", args);
+        assert_eq!(out[0], "-p");
+        assert_eq!(out[1], "CONTEXT\n\ndo the thing");
+    }
+
+    #[test]
+    fn prompt_context_is_skipped_when_no_prompt_is_present() {
+        let args = vec!["--resume".to_string()];
+        assert_eq!(inject_prompt_context("CONTEXT", args), vec!["--resume"]);
     }
 
     #[test]
