@@ -29,7 +29,9 @@ cargo test
 | `src/docker.rs` | `RunConfig`, image tag logic, engine command builders |
 | `src/bwrap.rs` | Bubblewrap backend |
 | `src/proxy.rs` | Per-run credential-injecting reverse proxy |
+| `src/overlay.rs` | Shared staging for container-scoped harness config overlays |
 | `src/models_overlay.rs` | Container-scoped pi `models.json` overlay routing providers to the proxy |
+| `src/codex_overlay.rs` | Container-scoped codex `config.toml` overlay routing OpenAI to the proxy |
 | `src/config.rs` | `config.yaml` and `environments.yaml` parsing |
 | `src/expand.rs` | `~` and `$VAR` expansion for config values |
 | `src/shadow.rs` | `orkashadow` matching and stub mounts |

@@ -6,10 +6,12 @@ use clap::{CommandFactory, FromArgMatches};
 
 mod bwrap;
 mod cli;
+mod codex_overlay;
 mod config;
 mod docker;
 mod expand;
 mod models_overlay;
+mod overlay;
 mod proxy;
 mod scratchpad;
 mod shadow;
@@ -262,40 +264,57 @@ fn run() -> Result<(), String> {
         start_credential_proxy(cli.engine)?
     };
 
-    // Pi ignores the *_BASE_URL env vars (its catalog pins each SDK baseURL),
-    // so it is routed to the proxy via a read-only models.json overlay mounted
-    // over ~/.pi/agent/models.json inside the container.  When the user's own
-    // models.json blocks that route, warn and fall back to direct forwarding.
-    // A state directory orka cannot read or write aborts the run instead:
-    // falling back there would silently hand the real keys to the agent for a
-    // reason the user never chose.
-    // _models_overlay_tmp owns the overlay file and must outlive the run.
-    let mut _models_overlay_tmp: Option<tempfile::TempDir> = None;
-    if cli.harness == cli::Harness::Pi {
-        if let Some(p) = proxy_env.take() {
-            let (pi_host, pi_sandbox) =
-                docker::harness_state_dir(cli::Harness::Pi, harness_config.as_deref(), &home)?;
-            match models_overlay::build(&pi_host, &pi_sandbox, &p) {
-                Ok((tmp, overlay_path, container_path)) => {
-                    shadow_volumes.push((overlay_path, container_path));
-                    _models_overlay_tmp = Some(tmp);
-                    proxy_env = Some(p);
-                }
-                Err(models_overlay::BuildError::Environment(msg)) => {
-                    return Err(format!(
-                        "{msg}\n\
-                         refusing to run: the credential proxy cannot be set up, and continuing \
-                         would forward your provider API keys into the sandbox.\n\
-                         Fix the directory's ownership and permissions, or pass --no-proxy to \
-                         accept direct key forwarding."
-                    ));
-                }
-                Err(err) => {
-                    let msg = err.message();
-                    eprintln!(
-                        "orka: warning: {msg}; forwarding provider API keys directly for this run"
-                    );
-                }
+    // Pi and codex ignore the *_BASE_URL env vars — pi's catalog pins each SDK
+    // baseURL, codex reads only `openai_base_url` from its config.toml — so
+    // each is routed to the proxy by a read-only overlay mounted over its own
+    // config file inside the container.  When the user's own config blocks
+    // that route, warn and fall back to direct forwarding.  A state directory
+    // orka cannot read or write aborts the run instead: falling back there
+    // would silently hand the real keys to the agent for a reason the user
+    // never chose.
+    // _harness_overlay_tmp owns the overlay file and must outlive the run.
+    let mut _harness_overlay_tmp: Option<tempfile::TempDir> = None;
+    if let Some(p) = proxy_env.take() {
+        let built = match cli.harness {
+            cli::Harness::Pi => {
+                let (host, sandbox) =
+                    docker::harness_state_dir(cli::Harness::Pi, harness_config.as_deref(), &home)?;
+                Some(models_overlay::build(&host, &sandbox, &p))
+            }
+            // Codex talks to no proxied provider but OpenAI, so with that key
+            // absent there is nothing to route.
+            cli::Harness::Codex if p.openai => {
+                let (host, sandbox) = docker::harness_state_dir(
+                    cli::Harness::Codex,
+                    harness_config.as_deref(),
+                    &home,
+                )?;
+                Some(codex_overlay::build(&host, &sandbox, &p))
+            }
+            // Claude honors ANTHROPIC_BASE_URL; the env vars suffice.
+            _ => None,
+        };
+        match built {
+            None => proxy_env = Some(p),
+            Some(Ok((tmp, overlay_path, container_path))) => {
+                shadow_volumes.push((overlay_path, container_path));
+                _harness_overlay_tmp = Some(tmp);
+                proxy_env = Some(p);
+            }
+            Some(Err(overlay::BuildError::Environment(msg))) => {
+                return Err(format!(
+                    "{msg}\n\
+                     refusing to run: the credential proxy cannot be set up, and continuing \
+                     would forward your provider API keys into the sandbox.\n\
+                     Fix the directory's ownership and permissions, or pass --no-proxy to \
+                     accept direct key forwarding."
+                ));
+            }
+            Some(Err(err)) => {
+                let msg = err.message();
+                eprintln!(
+                    "orka: warning: {msg}; forwarding provider API keys directly for this run"
+                );
             }
         }
     }

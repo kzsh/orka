@@ -29,6 +29,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 tiny_http = "0.12"
+# codex_overlay rewrites the user's config.toml; toml_edit keeps their
+# comments and formatting in the merged copy.
+toml_edit = "0.22"
 # gzip feature off: the proxy relays bodies verbatim together with the
 # upstream Content-Encoding header, so ureq must not decompress them.
 ureq = { version = "2", default-features = false, features = ["tls"] }

@@ -22,11 +22,21 @@ Before the container starts, orka launches a reverse proxy inside its own proces
 
 `<token>` is 32 random bytes, generated per run. The agent's SDK sends it back in its usual credential header; the proxy rejects any request without it, swaps in the real key on match, and forwards the request over TLS to the pinned provider host. Responses, including SSE streams, are relayed as they arrive. The proxy exits with orka.
 
-## Pi routing
+## Harness routing
 
-Pi does not honor `ANTHROPIC_BASE_URL`/`OPENAI_BASE_URL`: its model catalog pins each SDK's base URL explicitly. For the pi harness, orka instead writes a merged copy of `~/.pi/agent/models.json` with a provider-level `baseUrl` pointing at the proxy for each proxied provider, and bind-mounts it read-only over that path inside the container. The file on the host is never modified, and everything else in it is preserved in the merged copy.
+Only claude reaches the proxy through the base-URL env vars above. Pi and codex ignore them, so orka routes each by mounting a merged copy of its config file read-only over the harness's own path inside the container. The host file is never modified, and everything else in it is preserved in the merged copy.
 
-When the route cannot be established — the user's `models.json` already sets a `baseUrl` for a proxied provider (routing the token to an endpoint that expects the real key), or the file cannot be parsed — orka warns and forwards the keys directly for that run. The file is read as JSON5 (trailing commas and comments allowed), approximating the repair pass pi applies to it; the merged overlay is written as strict JSON.
+| Harness | Route |
+|---|---|
+| Claude | `ANTHROPIC_BASE_URL` |
+| Pi | `providers.<name>.baseUrl` in `~/.pi/agent/models.json` |
+| Codex | `openai_base_url` in `~/.codex/config.toml` |
+
+Pi's model catalog pins each SDK's base URL explicitly, so only a provider-level `baseUrl` overrides it. Its `models.json` is read as JSON5 (trailing commas and comments allowed), approximating the repair pass pi applies to it; the merged overlay is written as strict JSON.
+
+Codex resolves the built-in `openai` provider's endpoint from `openai_base_url` alone, and entries under `model_providers` cannot override built-in provider ids. The merged `config.toml` keeps the user's comments and formatting.
+
+When the route cannot be established — the user's config already points a proxied provider elsewhere (routing the token to an endpoint that expects the real key), codex's `model_provider` selects a provider the proxy does not cover, or the file cannot be parsed — orka warns and forwards the keys directly for that run.
 
 ## Reaching the proxy
 
@@ -41,4 +51,5 @@ The container reaches the proxy through `orka-proxy.internal`, added with `--add
 ## Limitations
 
 - `OPEN_ROUTER_KEY` has no base-URL env override, so it cannot be routed through the proxy. While the proxy is active it is withheld from the container entirely and OpenRouter models are unavailable; pass `--no-proxy` to use them.
+- The mounted overlay is read-only, so a harness write to its own config file fails inside the container while the proxy is active: `~/.pi/agent/models.json` for pi, `~/.codex/config.toml` for codex.
 - Provider credentials stored inside mounted agent config directories (`~/.pi`, `~/.claude`, `~/.codex`), such as OAuth tokens or `auth.json` keys, are outside the proxy's reach. Shadow those files if they must stay hidden — see [shadow files](shadow-files.md).

@@ -10,30 +10,8 @@
 //! and bind-mounted read-only over the container path, so only the sandboxed
 //! pi sees the proxy routing.
 
-use std::fs;
-
 use crate::docker::ProxyEnv;
-
-/// Why the overlay could not be built.  The distinction decides whether the
-/// run may continue: only a configuration conflict is something the user
-/// authored, and continuing past it forwards the real provider keys into the
-/// sandbox.
-#[derive(Debug)]
-pub enum BuildError {
-    /// The user's own `models.json` blocks proxy routing.
-    Config(String),
-    /// The pi state directory cannot be read or written — ownership,
-    /// permissions, or a path that is not a directory.
-    Environment(String),
-}
-
-impl BuildError {
-    pub fn message(&self) -> &str {
-        match self {
-            BuildError::Config(m) | BuildError::Environment(m) => m,
-        }
-    }
-}
+use crate::overlay::{self, BuildError};
 
 /// Build the overlay file for `proxy`.  Returns the temp dir that owns it
 /// (keep alive until the container exits), the overlay's host path, and the
@@ -52,59 +30,11 @@ pub fn build(
     proxy: &ProxyEnv,
 ) -> Result<(tempfile::TempDir, String, String), BuildError> {
     let host_path = format!("{pi_host_dir}/agent/models.json");
-    let host_json = read_host_models(&host_path)?;
+    let host_json = overlay::read_host_config(&host_path)?;
     let merged = merge(host_json.as_deref(), proxy).map_err(BuildError::Config)?;
-
-    // The mount destination and its parent must exist inside the mounted pi
-    // dir; pre-create both host-side (pi creates the directory itself anyway).
-    // The empty file matters because the state directory is itself a bind
-    // mount: an absent destination is created by the OCI runtime as root
-    // inside the user namespace, which writes a subuid-owned 0700 file back
-    // onto the host.  Creating it here keeps it owned by the invoking user,
-    // and a zero-byte file is read back as no configuration at all.
-    fs::create_dir_all(format!("{pi_host_dir}/agent")).map_err(|e| {
-        BuildError::Environment(format!("failed to create {pi_host_dir}/agent: {e}"))
-    })?;
-    if !std::path::Path::new(&host_path).exists() {
-        fs::write(&host_path, "")
-            .map_err(|e| BuildError::Environment(format!("failed to create {host_path}: {e}")))?;
-    }
-
-    let tmp = tempfile::tempdir().map_err(|e| {
-        BuildError::Environment(format!(
-            "failed to create temp dir for models.json overlay: {e}"
-        ))
-    })?;
-    let overlay = tmp.path().join("models.json");
-    fs::write(&overlay, merged).map_err(|e| {
-        BuildError::Environment(format!("failed to write models.json overlay: {e}"))
-    })?;
-    let overlay = overlay.to_string_lossy().into_owned();
+    let (tmp, overlay) = overlay::stage(&host_path, "models.json", &merged)?;
 
     Ok((tmp, overlay, format!("{pi_sandbox_dir}/agent/models.json")))
-}
-
-/// Read the user's `models.json`, returning `None` when there is nothing to
-/// merge.
-///
-/// An empty file counts as nothing, including one orka cannot read: the OCI
-/// runtime creates a missing bind-mount destination as root inside the user
-/// namespace before the container starts, so a previous run leaves a zero-byte
-/// stub owned by a subuid at this path.  `stat` still succeeds on it because
-/// the parent directory belongs to the invoking user, which distinguishes the
-/// stub from a real file whose contents are being withheld.
-fn read_host_models(host_path: &str) -> Result<Option<String>, BuildError> {
-    match fs::read_to_string(host_path) {
-        Ok(s) if s.trim().is_empty() => Ok(None),
-        Ok(s) => Ok(Some(s)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => match fs::metadata(host_path) {
-            Ok(m) if m.len() == 0 => Ok(None),
-            _ => Err(BuildError::Environment(format!(
-                "cannot read {host_path}: {e}"
-            ))),
-        },
-    }
 }
 
 /// Merge proxy routes into the user's `models.json` content (`None` when the
@@ -169,6 +99,7 @@ fn routes(proxy: &ProxyEnv) -> Vec<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn proxy(anthropic: bool, openai: bool) -> ProxyEnv {
         ProxyEnv {

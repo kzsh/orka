@@ -2,6 +2,7 @@
 
 ## latest
 
+- The codex harness is now routed through the credential proxy by a merged, read-only `config.toml` mounted over `~/.codex/config.toml` inside the container. Codex reads no `OPENAI_BASE_URL`: the built-in `openai` provider takes its endpoint from the `openai_base_url` config key, and custom `model_providers` entries cannot override built-in provider ids, so previous proxied runs sent the per-run token to `api.openai.com`, which rejected it. The host file is untouched, and its comments and formatting are preserved in the merged copy. orka warns and forwards keys directly when the user's `config.toml` already sets `openai_base_url` or selects a `model_provider` other than `openai`. Claude needs no overlay; it honors `ANTHROPIC_BASE_URL`.
 - The `models.json` mount destination is created host-side as an empty file before the container starts, so the OCI runtime no longer creates it as root inside the user namespace and writes a subuid-owned 0700 file back into the bind-mounted state directory.
 - An empty `models.json` is treated as an absent one, including when orka cannot read it. The OCI runtime creates a missing bind-mount destination as root inside the user namespace, so the first proxied run leaves a zero-byte file owned by a subuid at `<state-dir>/agent/models.json`; under `--harness-config` that made every later run fail to read it. `stat` on the stub still succeeds because the parent directory belongs to the invoking user, so a real file whose contents are withheld still aborts the run.
 
