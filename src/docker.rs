@@ -134,14 +134,58 @@ pub fn claude_json_paths(
 ///
 /// `label` identifies the harness (and backend, for bwrap).  Presets are listed
 /// only when at least one is active, including always-on ones from config.yaml.
-pub fn banner(label: &str, presets: &[String]) -> String {
+/// Mounts list the user volumes followed by the shadow volumes, which are
+/// mounted read-only.  Paths under the invoking user's home are shown as `~`,
+/// and a mount whose source and target are identical is printed once.
+pub fn banner(label: &str, cfg: &RunConfig) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    banner_with_home(label, cfg, &home)
+}
+
+fn banner_with_home(label: &str, cfg: &RunConfig, home: &str) -> String {
     const RULE: &str = "=====================";
     let mut out = format!("{RULE}\nOrka: {label}\n");
-    if !presets.is_empty() {
-        out.push_str(&format!("Presets: {}\n", presets.join(", ")));
+    if !cfg.presets.is_empty() {
+        out.push_str(&format!("Presets: {}\n", cfg.presets.join(", ")));
+    }
+    if !cfg.volumes.is_empty() || !cfg.shadow_volumes.is_empty() {
+        out.push_str("Mounts:\n");
+        for (host, container) in &cfg.volumes {
+            out.push_str(&mount_line(host, container, home, ""));
+        }
+        for (source, container) in &cfg.shadow_volumes {
+            out.push_str(&mount_line(source, container, home, " (read-only)"));
+        }
     }
     out.push_str(RULE);
     out
+}
+
+fn mount_line(host: &str, container: &str, home: &str, suffix: &str) -> String {
+    let host_short = abbreviate_home(host, home);
+    if host == container {
+        format!("  {host_short} (mirror){suffix}\n")
+    } else {
+        format!(
+            "  {host_short} -> {}{suffix}\n",
+            abbreviate_home(container, home)
+        )
+    }
+}
+
+/// Replace a leading home-directory component with `~`.  The container runs as
+/// the same user at the same home path, so one prefix covers both sides.
+fn abbreviate_home(path: &str, home: &str) -> String {
+    if home.is_empty() {
+        return path.to_string();
+    }
+    if path == home {
+        return "~".to_string();
+    }
+    match path.strip_prefix(&format!("{home}/")) {
+        Some(rest) => format!("~/{rest}"),
+        None => path.to_string(),
+    }
 }
 
 /// Write all embedded Dockerfiles and entrypoints into a fresh temp directory
@@ -276,7 +320,7 @@ pub fn build_and_run(cfg: &RunConfig) -> Result<(), String> {
             Harness::Claude => "claude",
             Harness::Codex => "codex",
         };
-        println!("{}", banner(harness_label, &cfg.presets));
+        println!("{}", banner(harness_label, cfg));
     }
 
     if let Some(ref cmd) = base_build {
@@ -878,19 +922,51 @@ mod tests {
     }
 
     #[test]
-    fn banner_without_presets_omits_the_preset_line() {
+    fn banner_without_presets_or_mounts_omits_those_lines() {
         assert_eq!(
-            banner("pi", &[]),
+            banner_with_home("pi", &make_cfg(Harness::Pi), "/home/u"),
             "=====================\nOrka: pi\n====================="
         );
     }
 
     #[test]
     fn banner_lists_active_presets_in_order() {
-        let presets = vec!["jira".to_string(), "rust".to_string()];
+        let mut cfg = make_cfg(Harness::Pi);
+        cfg.presets = vec!["jira".to_string(), "rust".to_string()];
         assert_eq!(
-            banner("pi (bwrap)", &presets),
+            banner_with_home("pi (bwrap)", &cfg, "/home/u"),
             "=====================\nOrka: pi (bwrap)\nPresets: jira, rust\n====================="
+        );
+    }
+
+    #[test]
+    fn banner_marks_shadow_mounts_read_only() {
+        let mut cfg = make_cfg(Harness::Pi);
+        cfg.volumes = vec![("/src/proj".to_string(), "/work".to_string())];
+        cfg.shadow_volumes = vec![("/tmp/empty".to_string(), "/work/.env".to_string())];
+        assert_eq!(
+            banner_with_home("pi", &cfg, "/home/u"),
+            "=====================\nOrka: pi\nMounts:\n  /src/proj -> /work\n  /tmp/empty -> /work/.env (read-only)\n====================="
+        );
+    }
+
+    #[test]
+    fn banner_abbreviates_home_and_collapses_mirrored_mounts() {
+        let mut cfg = make_cfg(Harness::Pi);
+        cfg.volumes = vec![
+            (
+                "/home/u/src/proj".to_string(),
+                "/home/u/src/proj".to_string(),
+            ),
+            ("/home/u".to_string(), "/work".to_string()),
+        ];
+        cfg.shadow_volumes = vec![(
+            "/tmp/x/models.json".to_string(),
+            "/home/u/.pi/agent/models.json".to_string(),
+        )];
+        assert_eq!(
+            banner_with_home("pi", &cfg, "/home/u"),
+            "=====================\nOrka: pi\nMounts:\n  ~/src/proj (mirror)\n  ~ -> /work\n  /tmp/x/models.json -> ~/.pi/agent/models.json (read-only)\n====================="
         );
     }
 

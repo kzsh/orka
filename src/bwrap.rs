@@ -30,7 +30,7 @@ pub fn run(cfg: &RunConfig) -> Result<(), String> {
         };
         println!(
             "{}",
-            crate::docker::banner(&format!("{label} (bwrap)"), &cfg.presets)
+            crate::docker::banner(&format!("{label} (bwrap)"), cfg)
         );
     }
 
