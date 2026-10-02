@@ -86,6 +86,37 @@ which fails outright for users who live in LDAP or sssd rather than
 For the bubblewrap backend, no user mapping is needed. The agent process runs
 as the invoking user directly.
 
+## Startup banner
+
+Before the image build, orka prints the harness in use (with `(bwrap)` appended
+under bubblewrap), any active presets — including always-on ones from
+`config.yaml` — and every mount:
+
+```
+=====================
+Orka: pi
+Presets: rust
+Mounts:
+  ~/src/proj (mirror)
+  ~/.agents (mirror)
+  /opt/toolchains/rust -> /opt/rust
+  /tmp/orka-shadow/empty -> ~/src/proj/.env (read-only)
+  /tmp/orka-overlay/models.json -> ~/.pi/agent/models.json (read-only)
+=====================
+```
+
+Each mount is one `host -> container` line. A mount whose two paths are
+identical is printed once, marked `(mirror)`. Paths under the invoking user's
+home are abbreviated to `~`; the container runs as the same user at the same
+home path, so one prefix covers both sides. `(read-only)` marks the mounts the
+agent cannot write: shadow stubs and the credential-proxy config overlays.
+User volumes are listed first, then those read-only mounts.
+
+The banner is suppressed by `--verbose`, and `--dry-run` prints the engine
+commands instead. A second banner, printed inside the container by the
+entrypoint, reports the provider keys — see
+[credential proxy](credential-proxy.md).
+
 ## Inspecting a run
 
 Pass `--dry-run` to print the exact build and run commands that would be issued without executing them. Because orka shells out to the engine binary, the output is a literal sequence of commands you can copy and run yourself.
