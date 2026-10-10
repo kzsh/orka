@@ -30,14 +30,16 @@ type ShadowResult = (Vec<(String, String)>, Option<TempDir>);
 /// Shadow volumes must be mounted `:ro` (read-only) so that writes from
 /// inside the container are refused and never reach the host filesystem.
 pub fn collect_shadow_volumes(
-    volumes: &[(String, String)],
+    volumes: &[crate::docker::Volume],
     global_shadow: &Path,
 ) -> Result<ShadowResult, String> {
     // Collect directory volumes — file mounts cannot have an .orkashadow.
+    // Read-only volumes are scanned too: shadowing hides content, which a
+    // read-only mount does not.
     let dir_volumes: Vec<(&str, &str)> = volumes
         .iter()
-        .filter(|(host, _)| Path::new(host.as_str()).is_dir())
-        .map(|(h, c)| (h.as_str(), c.as_str()))
+        .filter(|v| Path::new(v.host.as_str()).is_dir())
+        .map(|v| (v.host.as_str(), v.container.as_str()))
         .collect();
 
     if dir_volumes.is_empty() {
@@ -158,7 +160,9 @@ mod tests {
     fn run(dir: &TempDir) -> Vec<(String, String)> {
         let host = dir.path().to_str().unwrap().to_string();
         let no_global = Path::new("/tmp/orka-no-such-global-shadow-xyzzy");
-        let (shadows, _tmp) = collect_shadow_volumes(&[(host.clone(), host)], no_global).unwrap();
+        let (shadows, _tmp) =
+            collect_shadow_volumes(&[crate::docker::Volume::rw(host.clone(), host)], no_global)
+                .unwrap();
         shadows
     }
 
@@ -167,7 +171,9 @@ mod tests {
         let dir = make_dir(&[("main.rs", "fn main() {}")]);
         let host = dir.path().to_str().unwrap().to_string();
         let no_global = Path::new("/tmp/orka-no-such-global-shadow-xyzzy");
-        let (shadows, tmp) = collect_shadow_volumes(&[(host.clone(), host)], no_global).unwrap();
+        let (shadows, tmp) =
+            collect_shadow_volumes(&[crate::docker::Volume::rw(host.clone(), host)], no_global)
+                .unwrap();
         assert!(shadows.is_empty());
         assert!(
             tmp.is_none(),
@@ -240,7 +246,9 @@ mod tests {
         let dir = make_dir(&[(".orkashadow", ".env\n"), (".env", "SECRET=abc")]);
         let host = dir.path().to_str().unwrap().to_string();
         let no_global = Path::new("/tmp/orka-no-such-global-shadow-xyzzy");
-        let (shadows, _tmp) = collect_shadow_volumes(&[(host.clone(), host)], no_global).unwrap();
+        let (shadows, _tmp) =
+            collect_shadow_volumes(&[crate::docker::Volume::rw(host.clone(), host)], no_global)
+                .unwrap();
         let (source, _) = &shadows[0];
         let meta = fs::metadata(source).unwrap();
         assert!(meta.is_file(), "shadow source must be a regular file");
@@ -254,7 +262,9 @@ mod tests {
         fs::write(&file, "content").unwrap();
         let path = file.to_str().unwrap().to_string();
         let no_global = Path::new("/tmp/orka-no-such-global-shadow-xyzzy");
-        let (shadows, _tmp) = collect_shadow_volumes(&[(path.clone(), path)], no_global).unwrap();
+        let (shadows, _tmp) =
+            collect_shadow_volumes(&[crate::docker::Volume::rw(path.clone(), path)], no_global)
+                .unwrap();
         assert!(shadows.is_empty());
     }
 
@@ -266,8 +276,11 @@ mod tests {
 
         let dir = make_dir(&[(".env", "SECRET=abc"), ("main.rs", "fn main() {}")]);
         let host = dir.path().to_str().unwrap().to_string();
-        let (shadows, _tmp) =
-            collect_shadow_volumes(&[(host.clone(), host)], &global_file).unwrap();
+        let (shadows, _tmp) = collect_shadow_volumes(
+            &[crate::docker::Volume::rw(host.clone(), host)],
+            &global_file,
+        )
+        .unwrap();
         assert_eq!(shadows.len(), 1);
         assert!(shadows[0].1.ends_with("/.env"));
     }
@@ -285,8 +298,11 @@ mod tests {
             ("main.rs", "fn main() {}"),
         ]);
         let host = dir.path().to_str().unwrap().to_string();
-        let (shadows, _tmp) =
-            collect_shadow_volumes(&[(host.clone(), host)], &global_file).unwrap();
+        let (shadows, _tmp) = collect_shadow_volumes(
+            &[crate::docker::Volume::rw(host.clone(), host)],
+            &global_file,
+        )
+        .unwrap();
         // Global .env + local *.key match, plus the always-shadowed .orkashadow stub.
         assert_eq!(shadows.len(), 3);
         let container_paths: Vec<&str> = shadows.iter().map(|(_, c)| c.as_str()).collect();

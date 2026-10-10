@@ -63,9 +63,10 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
         cmd.extend([s("--bind"), host_path, sandbox_path]);
     }
 
-    // User volumes (rw).
-    for (host, container) in &cfg.volumes {
-        cmd.extend([s("--bind"), host.clone(), container.clone()]);
+    // User volumes.
+    for v in &cfg.volumes {
+        let flag = if v.readonly { "--ro-bind" } else { "--bind" };
+        cmd.extend([s(flag), v.host.clone(), v.container.clone()]);
     }
 
     // Shadow volumes (ro overlay).
@@ -524,11 +525,29 @@ mod tests {
     #[test]
     fn user_volumes_use_bind() {
         let (mut cfg, _dir) = make_cfg(Harness::Pi);
-        cfg.volumes = vec![("/home/user/proj".to_string(), "/home/user/proj".to_string())];
+        cfg.volumes = vec![crate::docker::Volume::rw(
+            "/home/user/proj",
+            "/home/user/proj",
+        )];
         let cmd = build_command(&cfg).unwrap();
         let found = cmd
             .windows(3)
             .any(|w| w[0] == "--bind" && w[1] == "/home/user/proj" && w[2] == "/home/user/proj");
+        assert!(found);
+    }
+
+    #[test]
+    fn readonly_user_volume_uses_ro_bind() {
+        let (mut cfg, _dir) = make_cfg(Harness::Pi);
+        cfg.volumes = vec![crate::docker::Volume {
+            host: "/home/user/proj".to_string(),
+            container: "/home/user/proj".to_string(),
+            readonly: true,
+        }];
+        let cmd = build_command(&cfg).unwrap();
+        let found = cmd
+            .windows(3)
+            .any(|w| w[0] == "--ro-bind" && w[1] == "/home/user/proj");
         assert!(found);
     }
 

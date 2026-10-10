@@ -72,8 +72,8 @@ pub struct RunConfig {
     /// Host directory to use for the harness's persistent state in place of its
     /// default (`~/.pi`, `~/.claude`, `~/.codex`).
     pub harness_config: Option<String>,
-    /// Resolved `(host_path, container_path)` volume pairs.
-    pub volumes: Vec<(String, String)>,
+    /// Resolved user volumes, in the order they were requested.
+    pub volumes: Vec<Volume>,
     /// Read-only shadow volumes: each is mounted `:ro` over a sensitive path
     /// inside the container so the original file is hidden and writes are refused.
     pub shadow_volumes: Vec<(String, String)>,
@@ -89,6 +89,39 @@ pub struct RunConfig {
     /// When set, provider keys are replaced by the per-run proxy token and
     /// base-URL overrides pointing at the credential proxy.
     pub proxy: Option<ProxyEnv>,
+}
+
+/// A bind mount requested through `--volume`, a preset entry, or one of the
+/// paths orka mounts implicitly (the working directory, `~/.agents`, `--file`).
+pub struct Volume {
+    pub host: String,
+    pub container: String,
+    /// Set by a trailing `:ro` on the spec.  Writes from inside the sandbox
+    /// are refused and never reach the host.
+    pub readonly: bool,
+}
+
+impl Volume {
+    pub fn rw(host: impl Into<String>, container: impl Into<String>) -> Self {
+        Self {
+            host: host.into(),
+            container: container.into(),
+            readonly: false,
+        }
+    }
+
+    /// The `--volume` argument for a container engine.
+    fn mount_spec(&self) -> String {
+        let Self {
+            host,
+            container,
+            readonly,
+        } = self;
+        match readonly {
+            true => format!("{host}:{container}:ro"),
+            false => format!("{host}:{container}"),
+        }
+    }
 }
 
 /// Host and sandbox paths for the harness's persistent state.
@@ -150,8 +183,9 @@ fn banner_with_home(label: &str, cfg: &RunConfig, home: &str) -> String {
     }
     if !cfg.volumes.is_empty() || !cfg.shadow_volumes.is_empty() {
         out.push_str("Mounts:\n");
-        for (host, container) in &cfg.volumes {
-            out.push_str(&mount_line(host, container, home, ""));
+        for v in &cfg.volumes {
+            let suffix = if v.readonly { " (read-only)" } else { "" };
+            out.push_str(&mount_line(&v.host, &v.container, home, suffix));
         }
         for (source, container) in &cfg.shadow_volumes {
             out.push_str(&mount_line(source, container, home, " (read-only)"));
@@ -424,9 +458,9 @@ fn run_pi_command_args(
         cmd.push(format!("{path}:ro"));
     }
 
-    for (host, container) in &cfg.volumes {
+    for v in &cfg.volumes {
         cmd.push(s("--volume"));
-        cmd.push(format!("{host}:{container}"));
+        cmd.push(v.mount_spec());
     }
     for (source, container) in &cfg.shadow_volumes {
         cmd.push(s("--volume"));
@@ -545,9 +579,9 @@ fn run_claude_command_args(
     cmd.push(s("--volume"));
     cmd.push(format!("{json_host}:{json_container}"));
 
-    for (host, container) in &cfg.volumes {
+    for v in &cfg.volumes {
         cmd.push(s("--volume"));
-        cmd.push(format!("{host}:{container}"));
+        cmd.push(v.mount_spec());
     }
     for (source, container) in &cfg.shadow_volumes {
         cmd.push(s("--volume"));
@@ -633,9 +667,9 @@ fn run_codex_command_args(
     cmd.push(s("--volume"));
     cmd.push(format!("{codex_host}:{codex_container}"));
 
-    for (host, container) in &cfg.volumes {
+    for v in &cfg.volumes {
         cmd.push(s("--volume"));
-        cmd.push(format!("{host}:{container}"));
+        cmd.push(v.mount_spec());
     }
     for (source, container) in &cfg.shadow_volumes {
         cmd.push(s("--volume"));
@@ -969,7 +1003,7 @@ mod tests {
     #[test]
     fn banner_marks_shadow_mounts_read_only() {
         let mut cfg = make_cfg(Harness::Pi);
-        cfg.volumes = vec![("/src/proj".to_string(), "/work".to_string())];
+        cfg.volumes = vec![Volume::rw("/src/proj", "/work")];
         cfg.shadow_volumes = vec![("/tmp/empty".to_string(), "/work/.env".to_string())];
         assert_eq!(
             banner_with_home("pi", &cfg, "/home/u"),
@@ -981,11 +1015,8 @@ mod tests {
     fn banner_abbreviates_home_and_collapses_mirrored_mounts() {
         let mut cfg = make_cfg(Harness::Pi);
         cfg.volumes = vec![
-            (
-                "/home/u/src/proj".to_string(),
-                "/home/u/src/proj".to_string(),
-            ),
-            ("/home/u".to_string(), "/work".to_string()),
+            Volume::rw("/home/u/src/proj", "/home/u/src/proj"),
+            Volume::rw("/home/u", "/work"),
         ];
         cfg.shadow_volumes = vec![(
             "/tmp/x/models.json".to_string(),
@@ -1350,6 +1381,30 @@ mod tests {
             pi_managed_install_masks(host, "/home/u/.pi"),
             vec!["/home/u/.pi/agent/install".to_string()],
         );
+    }
+
+    /// A read-only volume carries `:ro` into the engine argument and is marked
+    /// in the banner; a read-write one gets neither.
+    #[test]
+    fn readonly_volume_rendered_with_ro() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+        std::fs::create_dir_all(format!("{home}/.pi")).unwrap();
+
+        let mut cfg = make_cfg(Harness::Pi);
+        cfg.volumes = vec![
+            Volume {
+                host: "/etc/mise".to_string(),
+                container: "/etc/mise".to_string(),
+                readonly: true,
+            },
+            Volume::rw("/src/proj", "/work"),
+        ];
+        let cmd = run_pi_command_args("orka:latest", 1000, 1000, ALL_CAPS, &cfg).unwrap();
+
+        assert!(cmd.contains(&"/etc/mise:/etc/mise:ro".to_string()));
+        assert!(cmd.contains(&"/src/proj:/work".to_string()));
+        assert!(banner_with_home("pi", &cfg, "/home/u")
+            .contains("  /etc/mise (mirror) (read-only)\n  /src/proj -> /work\n"));
     }
 
     #[test]

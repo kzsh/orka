@@ -69,7 +69,7 @@ orka scratchpad
 | `--harness` | Agent harness: `pi` (default), `claude`, `codex` |
 | `--preset <NAME>` | Apply a named preset from `environments.yaml`. Repeatable. |
 | `--env <KEY=VALUE>` | Inject an env var into the container. Repeatable. |
-| `--volume <PATH[:CONTAINER_PATH]>` | Mount an extra host path. A bare path is mounted at the same absolute path inside the container. Repeatable. |
+| `--volume <PATH[:CONTAINER_PATH][:ro]>` | Mount an extra host path. A bare path is mounted at the same absolute path inside the container. A trailing `:ro` makes the mount read-only. Repeatable. |
 | `--file` / `-f <FILE>` | Mount a specific file instead of the CWD. Repeatable. |
 | `--harness-version` / `-v` | Pin the agent version to install (pi only). |
 | `--harness-config <DIR>` | Use `DIR` on the host for the harness's state instead of `~/.pi`, `~/.claude`, or `~/.codex`. Created if absent; the harness still sees its default path inside the sandbox. |

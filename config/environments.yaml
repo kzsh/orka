@@ -6,7 +6,8 @@
 # Each environment is a named set of Docker flags that orka appends when
 # invoked with --env <name>.
 #
-# volumes  - list of host_path:container_path pairs (Docker --volume).
+# volumes  - list of host_path[:container_path][:ro] entries. The container
+#            path defaults to the host path; a trailing :ro mounts read-only.
 # env      - list of KEY=VALUE pairs (Docker --env). Optional.
 #
 # A leading ~ is expanded to $HOME at runtime in both volumes and env

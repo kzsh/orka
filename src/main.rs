@@ -123,23 +123,23 @@ fn run() -> Result<(), String> {
     // Base volumes: a single file (when --file is given), the current directory
     // (when not running from $HOME), or nothing (when CWD is $HOME).
     // ~/.agents is always appended when it exists.
-    let mut volumes: Vec<(String, String)> = Vec::new();
+    let mut volumes: Vec<docker::Volume> = Vec::new();
     // Resolved absolute paths of --file mounts; used to build the prompt snippet.
     let mut mounted_files: Vec<String> = Vec::new();
 
     let workdir = if use_tmp {
         let tmp = make_temp_workdir()?;
-        volumes.push((tmp.clone(), tmp.clone()));
+        volumes.push(docker::Volume::rw(tmp.clone(), tmp.clone()));
         tmp
     } else if let Some(ref name) = scratchpad_name {
         let xdg_data_home = std::env::var("XDG_DATA_HOME").ok();
         let scratch = scratchpad::dir(name, &home, xdg_data_home.as_deref())?;
-        volumes.push((scratch.clone(), scratch.clone()));
+        volumes.push(docker::Volume::rw(scratch.clone(), scratch.clone()));
         scratch
     } else if !cli.file.is_empty() {
         for fp in &cli.file {
             let host_path = resolve_file_path(fp, &cwd)?;
-            volumes.push((host_path.clone(), host_path.clone()));
+            volumes.push(docker::Volume::rw(host_path.clone(), host_path.clone()));
             mounted_files.push(host_path);
         }
         // Multiple files may span different directories; use CWD as a stable
@@ -148,7 +148,7 @@ fn run() -> Result<(), String> {
         // absolute paths.
         cwd.clone()
     } else if cwd != home {
-        volumes.push((cwd.clone(), cwd.clone()));
+        volumes.push(docker::Volume::rw(cwd.clone(), cwd.clone()));
         cwd.clone()
     } else {
         home.clone()
@@ -175,7 +175,7 @@ fn run() -> Result<(), String> {
 
     let agents_dir = format!("{home}/.agents");
     if Path::new(&agents_dir).is_dir() {
-        volumes.push((agents_dir.clone(), agents_dir));
+        volumes.push(docker::Volume::rw(agents_dir.clone(), agents_dir));
     }
 
     // Collect volumes and env vars from all presets (if any), then from --env flags.
@@ -203,14 +203,24 @@ fn run() -> Result<(), String> {
             })?;
 
             for raw in &env.volumes {
-                let (host_raw, container_raw) = split_once_colon(raw);
+                let (spec, readonly) = split_readonly_suffix(raw);
+                let (host_raw, container_raw) = split_once_colon(spec);
                 let host = expand::expand_tilde(host_raw);
                 let container = expand::expand_tilde(container_raw);
+                if !Path::new(&container).is_absolute() {
+                    return Err(format!(
+                        "preset '{preset_name}': container path must be absolute: {container}"
+                    ));
+                }
                 let host_real = fs::canonicalize(&host)
                     .map_err(|_| format!("preset volume path does not exist: {host}"))?
                     .to_string_lossy()
                     .to_string();
-                volumes.push((host_real, container));
+                volumes.push(docker::Volume {
+                    host: host_real,
+                    container,
+                    readonly,
+                });
             }
 
             for raw in &env.env {
@@ -226,13 +236,17 @@ fn run() -> Result<(), String> {
     }
 
     for raw in &cli.volume {
-        let (host_real, container) = resolve_volume_spec(raw)?;
+        let (host_real, container, readonly) = resolve_volume_spec(raw)?;
         // Container engines reject two mounts at the same destination, and the
         // working directory or a preset may already cover this path.
-        if volumes.iter().any(|(_, dest)| *dest == container) {
+        if volumes.iter().any(|v| v.container == container) {
             continue;
         }
-        volumes.push((host_real, container));
+        volumes.push(docker::Volume {
+            host: host_real,
+            container,
+            readonly,
+        });
     }
 
     // Compute shadow mounts from any .orkashadow files found in mounted
@@ -471,15 +485,17 @@ fn select_scratchpad(home: &str, xdg_data_home: Option<&str>) -> Result<String, 
     scratchpad::pick(&names, "scratchpad> ")?.ok_or_else(|| "no scratchpad selected".to_string())
 }
 
-/// Resolve a `--volume` argument into a `(host, container)` pair.
+/// Resolve a `--volume` argument into a `(host, container, readonly)` triple.
 ///
 /// `HOST:CONTAINER` sets both sides explicitly; a bare path is mounted at the
-/// same absolute path it has on the host.  The host side is canonicalized so
-/// the engine receives a real path, while the container side keeps the
-/// uncanonicalized absolute path, so a symlinked source still appears where
-/// the user expects it.
-fn resolve_volume_spec(raw: &str) -> Result<(String, String), String> {
-    let (host_raw, container_raw) = split_once_colon(raw);
+/// same absolute path it has on the host.  A trailing `:ro` on either form
+/// makes the mount read-only.  The host side is canonicalized so the engine
+/// receives a real path, while the container side keeps the uncanonicalized
+/// absolute path, so a symlinked source still appears where the user expects
+/// it.
+fn resolve_volume_spec(raw: &str) -> Result<(String, String, bool), String> {
+    let (spec, readonly) = split_readonly_suffix(raw);
+    let (host_raw, container_raw) = split_once_colon(spec);
     let host = expand::expand_tilde(host_raw);
     let host_real = fs::canonicalize(&host)
         .map_err(|e| format!("--volume: cannot resolve {host}: {e}"))?
@@ -501,7 +517,16 @@ fn resolve_volume_spec(raw: &str) -> Result<(String, String), String> {
         container
     };
 
-    Ok((host_real, container))
+    Ok((host_real, container, readonly))
+}
+
+/// Strip a trailing `:ro` from a volume spec.  Unambiguous against
+/// `HOST:CONTAINER`, because a container path must be absolute and `ro` is not.
+fn split_readonly_suffix(spec: &str) -> (&str, bool) {
+    match spec.strip_suffix(":ro") {
+        Some(rest) => (rest, true),
+        None => (spec, false),
+    }
 }
 
 /// Resolve a `--file` argument to an absolute path string ready to pass to the container engine.
@@ -880,8 +905,9 @@ mod tests {
         let tmp = std::env::temp_dir().join("orka-volume-spec-bare");
         fs::create_dir_all(&tmp).unwrap();
         let path = tmp.to_string_lossy().to_string();
-        let (host, container) = resolve_volume_spec(&path).unwrap();
+        let (host, container, readonly) = resolve_volume_spec(&path).unwrap();
         assert_eq!(container, path);
+        assert!(!readonly);
         assert_eq!(host, fs::canonicalize(&path).unwrap().to_string_lossy());
         fs::remove_dir_all(&tmp).unwrap();
     }
@@ -891,8 +917,29 @@ mod tests {
         let tmp = std::env::temp_dir().join("orka-volume-spec-explicit");
         fs::create_dir_all(&tmp).unwrap();
         let spec = format!("{}:/mnt/elsewhere", tmp.display());
-        let (_, container) = resolve_volume_spec(&spec).unwrap();
+        let (_, container, readonly) = resolve_volume_spec(&spec).unwrap();
         assert_eq!(container, "/mnt/elsewhere");
+        assert!(!readonly);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// A `:ro` suffix marks the mount read-only on both spec forms, and the
+    /// bare form still mirrors the host path rather than mounting at `/ro`.
+    #[test]
+    fn volume_spec_readonly_suffix() {
+        let tmp = std::env::temp_dir().join("orka-volume-spec-ro");
+        fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.to_string_lossy().to_string();
+
+        let (_, container, readonly) = resolve_volume_spec(&format!("{path}:ro")).unwrap();
+        assert_eq!(container, path);
+        assert!(readonly);
+
+        let (_, container, readonly) =
+            resolve_volume_spec(&format!("{path}:/mnt/elsewhere:ro")).unwrap();
+        assert_eq!(container, "/mnt/elsewhere");
+        assert!(readonly);
+
         fs::remove_dir_all(&tmp).unwrap();
     }
 

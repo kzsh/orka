@@ -2,6 +2,8 @@
 
 ## latest
 
+- A trailing `:ro` on a volume now mounts it read-only, in presets and in `--volume`. The suffix was documented in `docs/writing-a-preset.md` and used by the shipped `bun` preset, but never parsed: it was taken as part of the container path. Docker and Podman absorbed it from the `host:container:ro` form by accident; the short `host:ro` form, and both forms under bubblewrap, mounted at a destination named `ro` or failed with `Destination is not a directory ro`. A preset volume whose container path is not absolute is now rejected by name, as `--volume` already did.
+
 - The bubblewrap sandbox binds the directory of the `node` found on PATH. Pi's managed installer replaced the npm launcher with a `#!/bin/sh` wrapper, so the directory holding node stopped being bound as a side effect of binding the launcher; the entry script it execs names `env` in its shebang, and the agent died with `env: 'node': No such file or directory` and status 127.
 - Pi's managed installation is hidden from the container. `~/.pi` is mounted read-write, and since pi's installer switched to a managed layout it also contains the pi runtime used on the host (`agent/bin`, `agent/install`), which `pi update` rewrites in place; the sandboxed agent could therefore replace the binary the user runs outside the sandbox. Both directories are now covered by an empty read-only `tmpfs` on the container engines. The container runs its own pi from `/opt/pi-bun` and reads neither. Unaffected under bubblewrap, which executes the host's pi.
 - Banner mount lines abbreviate the invoking user's home directory to `~` and print a mount whose host and container paths are identical once, followed by `(mirror)`.

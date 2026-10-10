@@ -80,8 +80,9 @@ pub fn stage(
         BuildError::Environment(format!("failed to create temp dir for {file_name}: {e}"))
     })?;
     let overlay = tmp.path().join(file_name);
-    fs::write(&overlay, contents)
-        .map_err(|e| BuildError::Environment(format!("failed to write {file_name} overlay: {e}")))?;
+    fs::write(&overlay, contents).map_err(|e| {
+        BuildError::Environment(format!("failed to write {file_name} overlay: {e}"))
+    })?;
 
     Ok((tmp, overlay.to_string_lossy().into_owned()))
 }
