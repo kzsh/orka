@@ -419,6 +419,11 @@ fn run_pi_command_args(
     cmd.push(s("--volume"));
     cmd.push(format!("{pi_host}:{pi_container}"));
 
+    for path in pi_managed_install_masks(&pi_host, &pi_container) {
+        cmd.push(s("--tmpfs"));
+        cmd.push(format!("{path}:ro"));
+    }
+
     for (host, container) in &cfg.volumes {
         cmd.push(s("--volume"));
         cmd.push(format!("{host}:{container}"));
@@ -445,6 +450,28 @@ fn run_pi_command_args(
     cmd.extend(cfg.container_args.iter().cloned());
 
     Ok(cmd)
+}
+
+/// Subdirectories of pi's state directory that hold pi's managed installation:
+/// the launcher (`agent/bin`) and the unpacked releases (`agent/install`).
+const PI_MANAGED_INSTALL_DIRS: [&str; 2] = ["agent/bin", "agent/install"];
+
+/// Container paths to cover with an empty read-only tmpfs.
+///
+/// `~/.pi` is bind-mounted read-write, and since pi's managed installer the
+/// directory also contains the pi runtime the user launches on the host, which
+/// `pi update` rewrites in place.  Masking those subdirectories keeps the
+/// sandboxed agent from reaching that binary.  The container runs its own pi
+/// from `/opt/pi-bun` (see `Dockerfile`) and reads nothing under them.
+///
+/// A path is masked only when it exists on the host: naming a missing path
+/// makes the engine create it, leaving an empty directory inside `~/.pi`.
+fn pi_managed_install_masks(pi_host: &str, pi_container: &str) -> Vec<String> {
+    PI_MANAGED_INSTALL_DIRS
+        .iter()
+        .filter(|sub| std::path::Path::new(&format!("{pi_host}/{sub}")).is_dir())
+        .map(|sub| format!("{pi_container}/{sub}"))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1311,6 +1338,18 @@ mod tests {
 
         assert_eq!(container_cmd[0], "container");
         assert_eq!(docker_cmd[1..], container_cmd[1..]);
+    }
+
+    #[test]
+    fn managed_install_dirs_masked_only_when_present() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = tmp.path().to_str().unwrap();
+        std::fs::create_dir_all(format!("{host}/agent/install")).unwrap();
+
+        assert_eq!(
+            pi_managed_install_masks(host, "/home/u/.pi"),
+            vec!["/home/u/.pi/agent/install".to_string()],
+        );
     }
 
     #[test]

@@ -27,6 +27,20 @@ per-repo patterns apply only to the directory they accompany. Per-repo
 patterns are evaluated after global ones and can negate global matches with
 `!`. See [shadow files](shadow-files.md) for syntax reference and setup.
 
+## The pi installation inside `~/.pi`
+
+Pi's state directory is mounted read-write so settings and sessions persist.
+Since pi switched to a managed installation, that directory also holds the pi
+runtime the user launches on the host: the `agent/bin` launcher and the
+unpacked releases under `agent/install`, both rewritten in place by
+`pi update`. On the container engines orka covers each with an empty read-only
+`tmpfs`, so the agent cannot replace the binary that runs outside the sandbox.
+The container reads nothing there — it runs its own pi, installed into
+`/opt/pi-bun` at image build time and pinned by `--harness-version`.
+
+The bubblewrap backend executes the host's pi, so the two directories stay
+visible there.
+
 ## Backend
 
 orka supports two classes of backend.
