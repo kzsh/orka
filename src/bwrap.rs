@@ -100,11 +100,9 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
     // Environment.  Propagate the host PATH verbatim so the agent binary is
     // found regardless of where it was installed (e.g. /opt/pi-bun/bin).
     setenv(&mut cmd, "HOME", &home);
-    setenv(
-        &mut cmd,
-        "PATH",
-        &std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_string()),
-    );
+    let path_env =
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_string());
+    setenv(&mut cmd, "PATH", &path_env);
 
     for (key, val) in &cfg.env_vars {
         setenv(&mut cmd, key, val);
@@ -131,6 +129,11 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
     for path in binary_mount_paths(&binary) {
         if !is_path_covered(&path) {
             ro_bind(&mut cmd, &path);
+        }
+    }
+    if let Some(dir) = node_runtime_dir(&path_env) {
+        if !is_path_covered(&dir) {
+            ro_bind(&mut cmd, &dir);
         }
     }
 
@@ -202,6 +205,20 @@ fn search_path(name: &str, path_env: &str) -> Option<String> {
         .map(|dir| dir.join(name))
         .find(|p| p.is_file())
         .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Directory holding the `node` that `path_env` resolves to.
+///
+/// Every supported agent entry script runs under `#!/usr/bin/env node`, and
+/// `binary_mount_paths` cannot reach the interpreter: for pi's managed install
+/// the resolved binary is a `#!/bin/sh` launcher, and the entry script it execs
+/// names `env` in its shebang rather than node itself.  PATH is propagated into
+/// the sandbox verbatim, so bind the directory PATH points at; otherwise `env`
+/// reports ENOENT for an interpreter that exists on the host.
+fn node_runtime_dir(path_env: &str) -> Option<String> {
+    search_path("node", path_env)
+        .as_deref()
+        .and_then(parent_dir)
 }
 
 /// Directories that must be visible inside the sandbox for `binary` to exec.
@@ -592,6 +609,19 @@ mod tests {
         let err = resolve_binary_in(&cfg, &path_env).unwrap_err();
         assert!(err.contains("not found in PATH"));
         assert!(err.contains("pi-path"));
+    }
+
+    #[test]
+    fn node_runtime_dir_from_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let path_env = bin.to_string_lossy().into_owned();
+
+        assert_eq!(node_runtime_dir(&path_env), None);
+
+        std::fs::write(bin.join("node"), b"").unwrap();
+        assert_eq!(node_runtime_dir(&path_env), Some(path_env));
     }
 
     #[test]

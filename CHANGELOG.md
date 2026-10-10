@@ -2,6 +2,7 @@
 
 ## latest
 
+- The bubblewrap sandbox binds the directory of the `node` found on PATH. Pi's managed installer replaced the npm launcher with a `#!/bin/sh` wrapper, so the directory holding node stopped being bound as a side effect of binding the launcher; the entry script it execs names `env` in its shebang, and the agent died with `env: 'node': No such file or directory` and status 127.
 - Banner mount lines abbreviate the invoking user's home directory to `~` and print a mount whose host and container paths are identical once, followed by `(mirror)`.
 - The startup banner lists the mounted paths, one `host -> container` line each, with shadow mounts marked `(read-only)`. Suppressed by `--verbose`, like the rest of the banner.
 - The codex harness is now routed through the credential proxy by a merged, read-only `config.toml` mounted over `~/.codex/config.toml` inside the container. Codex reads no `OPENAI_BASE_URL`: the built-in `openai` provider takes its endpoint from the `openai_base_url` config key, and custom `model_providers` entries cannot override built-in provider ids, so previous proxied runs sent the per-run token to `api.openai.com`, which rejected it. The host file is untouched, and its comments and formatting are preserved in the merged copy. orka warns and forwards keys directly when the user's `config.toml` already sets `openai_base_url` or selects a `model_provider` other than `openai`. Claude needs no overlay; it honors `ANTHROPIC_BASE_URL`.
