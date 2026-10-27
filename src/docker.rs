@@ -458,9 +458,17 @@ fn run_pi_command_args(
     cmd.push(s("--volume"));
     cmd.push(format!("{pi_host}:{pi_container}"));
 
+    // Podman's --tmpfs defaults to tmpcopyup, which copies the masked
+    // directory into the tmpfs: the host's pi install would stay readable and
+    // be copied into memory on every start.  Docker has no copy-up and
+    // rejects the option.
+    let tmpfs_opts = match cfg.backend {
+        Backend::Podman => "ro,notmpcopyup",
+        _ => "ro",
+    };
     for path in pi_managed_install_masks(&pi_host, &pi_container) {
         cmd.push(s("--tmpfs"));
-        cmd.push(format!("{path}:ro"));
+        cmd.push(format!("{path}:{tmpfs_opts}"));
     }
 
     for v in &cfg.volumes {
@@ -1414,6 +1422,32 @@ mod tests {
             pi_managed_install_masks(host, "/home/u/.pi"),
             vec!["/home/u/.pi/agent/install".to_string()],
         );
+    }
+
+    /// Podman's `--tmpfs` copies the directory underneath into the tmpfs
+    /// unless told otherwise, which exposes the host's pi install read-only
+    /// and copies it into memory on every start.  Docker has no copy-up and
+    /// rejects the option.
+    #[test]
+    fn managed_install_mask_disables_podman_copy_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = tmp.path().join("pi").to_string_lossy().into_owned();
+        std::fs::create_dir_all(format!("{host}/agent/install")).unwrap();
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+        let mask = format!("{home}/.pi/agent/install");
+
+        for (backend, expected) in [
+            (Backend::Podman, format!("{mask}:ro,notmpcopyup")),
+            (Backend::Docker, format!("{mask}:ro")),
+        ] {
+            let mut cfg = make_cfg(Harness::Pi);
+            cfg.backend = backend;
+            cfg.engine_binary = backend.binary().to_string();
+            cfg.harness_config = Some(host.clone());
+            let cmd = run_pi_command_args("img", 1000, 1000, ALL_CAPS, &cfg).unwrap();
+            let idx = cmd.iter().position(|a| a == "--tmpfs").unwrap();
+            assert_eq!(cmd[idx + 1], expected, "{backend:?}");
+        }
     }
 
     /// A read-only volume carries `:ro` into the engine argument and is marked

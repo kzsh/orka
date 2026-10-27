@@ -2,6 +2,8 @@
 
 ## latest
 
+- Under Podman, the tmpfs covering pi's managed installation (`~/.pi/agent/bin`, `~/.pi/agent/install`) is now empty. Podman's `--tmpfs` defaults to `tmpcopyup`, which copied the host's pi installation into the tmpfs on every start: the agent could not modify it, but could read it, and the copy consumed memory. orka now passes `notmpcopyup` on Podman.
+
 - Direct key forwarding now requires `--no-proxy`. When `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set and the credential proxy cannot be set up, the run aborts; previously orka forwarded the keys directly, with a warning when the user's `models.json` or `config.toml` blocked proxy routing and with a note under `--engine container`. Pass `--no-proxy` (or `no-proxy: true` in `config.yaml`) to restore direct forwarding in those cases.
 
 - The container user's home directory is the host `$HOME`, passed as the `USER_HOME` build argument. It was fixed at `/home/$USER`, while `~/.pi`, `~/.claude`, `~/.codex`, and `~/.agents` are mounted at host-home paths; on macOS, where homes live under `/Users`, the harness found its state directory empty.
