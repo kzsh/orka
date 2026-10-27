@@ -7,16 +7,20 @@ FROM ${BASE_IMAGE}
 ARG USER_UID=1000
 ARG USER_GID=1000
 ARG UNAME=appuser
+# Host $HOME, so bind mounts at host-home paths (~/.pi, ~/.agents) land in
+# the container home.  macOS homes live under /Users.
+ARG USER_HOME=/home/${UNAME}
 ARG VERSION=latest
 
 # Create a group and user matching the host's uid/gid so volume-mounted paths
 # have the correct ownership inside the container.
 RUN set -e; \
+    mkdir -p "$(dirname "$USER_HOME")"; \
     getent group  "$USER_GID" >/dev/null 2>&1 || groupadd  -g "$USER_GID" "$UNAME"; \
-    getent passwd "$USER_UID" >/dev/null 2>&1 || useradd -m -u "$USER_UID" -g "$USER_GID" -s /bin/bash "$UNAME"; \
-    mkdir -p "/home/$UNAME"
+    getent passwd "$USER_UID" >/dev/null 2>&1 || useradd -m -d "$USER_HOME" -u "$USER_UID" -g "$USER_GID" -s /bin/bash "$UNAME"; \
+    mkdir -p "$USER_HOME"
 
-RUN chown -R "$USER_UID:$USER_GID" /home/$UNAME
+RUN chown -R "$USER_UID:$USER_GID" "$USER_HOME"
 
 # Isolated install root for pi and its bun globals.  Lives outside $HOME so
 # that mounted presets (e.g. bun, uv) can never shadow it.
@@ -25,13 +29,13 @@ RUN chown -R "$USER_UID:$USER_GID" /home/$UNAME
 RUN mkdir -p /opt/pi-bun \
     && chown -R "$USER_UID:$USER_GID" /opt/pi-bun
 
-WORKDIR "/home/$UNAME"
+WORKDIR "$USER_HOME"
 
 # Switch to the non-root user
 USER $UNAME
 
 # Ensure HOME is correct for our user (base image sets it for the bun user)
-ENV HOME="/home/$UNAME"
+ENV HOME="$USER_HOME"
 
 # Point bun's global install to the isolated pi directory so it is never
 # reachable from a user-mounted ~/.bun or a preset-injected PATH.
@@ -52,7 +56,7 @@ RUN bun install --global @earendil-works/pi-coding-agent@${VERSION} && \
 # mount and cannot be shadowed by it, so a node_modules symlink here points
 # that walk at the global install instead.
 RUN test -d "$BUN_INSTALL/install/global/node_modules/@earendil-works/pi-coding-agent" && \
-    ln -s "$BUN_INSTALL/install/global/node_modules" "/home/$UNAME/node_modules"
+    ln -s "$BUN_INSTALL/install/global/node_modules" "$USER_HOME/node_modules"
 
 COPY ./entrypoint.sh /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

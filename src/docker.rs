@@ -273,10 +273,10 @@ fn write_build_context() -> Result<TempDir, String> {
 
 /// Build both Docker images and, once they are ready, run the container.
 ///
-/// The harness image is always rebuilt so that the baked-in UNAME/UID/GID
-/// stay in sync with the host user running orka.  The base image (apt deps)
-/// is only built when it is absent or when `--no-cache` is passed, because
-/// its content changes rarely and rebuilding it is slow.
+/// The harness image is always rebuilt so that the baked-in UNAME/UID/GID and
+/// home directory stay in sync with the host user running orka.  The base
+/// image (apt deps) is only built when it is absent or when `--no-cache` is
+/// passed, because its content changes rarely and rebuilding it is slow.
 pub fn build_and_run(cfg: &RunConfig) -> Result<(), String> {
     let base_ref = format!("{BASE_CONTAINER_NAME}:latest");
     let uid = current_uid();
@@ -412,6 +412,11 @@ fn build_pi_main_command(
         format!("USER_GID={gid}"),
         s("--build-arg"),
         format!("UNAME={uname}"),
+        s("--build-arg"),
+        format!(
+            "USER_HOME={}",
+            std::env::var("HOME").unwrap_or_else(|_| "/root".to_string())
+        ),
     ];
     if let Some(ref ver) = cfg.harness_version {
         cmd.push(s("--build-arg"));
@@ -536,6 +541,11 @@ fn build_claude_main_command(
         format!("USER_GID={gid}"),
         s("--build-arg"),
         format!("UNAME={uname}"),
+        s("--build-arg"),
+        format!(
+            "USER_HOME={}",
+            std::env::var("HOME").unwrap_or_else(|_| "/root".to_string())
+        ),
     ];
     if cfg.no_cache {
         cmd.push(s("--no-cache"));
@@ -630,6 +640,11 @@ fn build_codex_main_command(
         format!("USER_GID={gid}"),
         s("--build-arg"),
         format!("UNAME={uname}"),
+        s("--build-arg"),
+        format!(
+            "USER_HOME={}",
+            std::env::var("HOME").unwrap_or_else(|_| "/root".to_string())
+        ),
     ];
     if cfg.no_cache {
         cmd.push(s("--no-cache"));
@@ -1067,6 +1082,24 @@ mod tests {
         assert_eq!(cmd[1], "build");
         assert!(cmd.contains(&"orka:latest".to_string()));
         assert!(!cmd.contains(&"--file".to_string()));
+    }
+
+    #[test]
+    fn build_commands_pass_host_home() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+        let arg = format!("USER_HOME={home}");
+        let (pi, claude, codex) = (
+            make_cfg(Harness::Pi),
+            make_cfg(Harness::Claude),
+            make_cfg(Harness::Codex),
+        );
+        for cmd in [
+            build_pi_main_command("img", "base", "user", 1000, 1000, "/ctx", &pi),
+            build_claude_main_command("img", "base", "user", 1000, 1000, "/ctx", &claude),
+            build_codex_main_command("img", "base", "user", 1000, 1000, "/ctx", &codex),
+        ] {
+            assert!(cmd.contains(&arg), "{cmd:?}");
+        }
     }
 
     #[test]

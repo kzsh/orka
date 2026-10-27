@@ -7,24 +7,28 @@ FROM ${BASE_IMAGE}
 ARG USER_UID=1000
 ARG USER_GID=1000
 ARG UNAME=appuser
+# Host $HOME, so bind mounts at host-home paths (~/.pi, ~/.agents) land in
+# the container home.  macOS homes live under /Users.
+ARG USER_HOME=/home/${UNAME}
 ARG VERSION=latest
 
 # Create a group and user matching the host's uid/gid so volume-mounted paths
 # have the correct ownership inside the container.
-RUN groupadd -g $USER_GID $UNAME && \
-    useradd -m -u $USER_UID -g $USER_GID -s /bin/bash $UNAME
+RUN mkdir -p "$(dirname "$USER_HOME")" && \
+    groupadd -g $USER_GID $UNAME && \
+    useradd -m -d "$USER_HOME" -u $USER_UID -g $USER_GID -s /bin/bash $UNAME
 
-RUN chown -R "$USER_UID:$USER_GID" /home/$UNAME
+RUN chown -R "$USER_UID:$USER_GID" "$USER_HOME"
 
 # Isolated install root for claude and its bun globals.  Lives outside $HOME
 # so that mounted presets can never shadow it.
 RUN mkdir -p /opt/claude-bun && chown "$USER_UID:$USER_GID" /opt/claude-bun
 
-WORKDIR "/home/$UNAME"
+WORKDIR "$USER_HOME"
 
 USER $UNAME
 
-ENV HOME="/home/$UNAME"
+ENV HOME="$USER_HOME"
 
 # Point bun's global install to the isolated claude directory so it is never
 # reachable from a user-mounted ~/.bun or a preset-injected PATH.
@@ -42,8 +46,8 @@ RUN bun install --global @anthropic-ai/claude-code@${VERSION} && \
 # layer means the symlink is never written to any host-mounted path: if the
 # user mounts ~/.local/bin from the host, Docker overlays it over this layer
 # and the host filesystem is left untouched.
-RUN mkdir -p /home/$UNAME/.local/bin && \
-    ln -sf /opt/claude-bun/bin/claude /home/$UNAME/.local/bin/claude
+RUN mkdir -p "$USER_HOME/.local/bin" && \
+    ln -sf /opt/claude-bun/bin/claude "$USER_HOME/.local/bin/claude"
 
 COPY ./entrypoint.claude.sh /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

@@ -7,6 +7,9 @@ FROM ${BASE_IMAGE}
 ARG USER_UID=1000
 ARG USER_GID=1000
 ARG UNAME=appuser
+# Host $HOME, so bind mounts at host-home paths (~/.pi, ~/.agents) land in
+# the container home.  macOS homes live under /Users.
+ARG USER_HOME=/home/${UNAME}
 ARG VERSION=latest
 
 # Set by BuildKit to the architecture the image is being built for; falls back to
@@ -38,16 +41,17 @@ RUN set -eux && \
 
 # Create a group and user matching the host's uid/gid so volume-mounted paths
 # have the correct ownership inside the container.
-RUN groupadd -g $USER_GID $UNAME && \
-    useradd -m -u $USER_UID -g $USER_GID -s /bin/bash $UNAME
+RUN mkdir -p "$(dirname "$USER_HOME")" && \
+    groupadd -g $USER_GID $UNAME && \
+    useradd -m -d "$USER_HOME" -u $USER_UID -g $USER_GID -s /bin/bash $UNAME
 
-RUN chown -R "$USER_UID:$USER_GID" /home/$UNAME
+RUN chown -R "$USER_UID:$USER_GID" "$USER_HOME"
 
-WORKDIR "/home/$UNAME"
+WORKDIR "$USER_HOME"
 
 USER $UNAME
 
-ENV HOME="/home/$UNAME"
+ENV HOME="$USER_HOME"
 
 COPY ./entrypoint.codex.sh /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
