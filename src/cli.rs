@@ -58,6 +58,17 @@ pub enum Harness {
     Codex,
 }
 
+/// How the sandbox reaches the network.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NetworkMode {
+    /// No direct network; egress only through orka's allowlisting proxy.
+    #[default]
+    Proxy,
+    /// The engine's default networking: unrestricted egress.
+    Host,
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "orka", about = "Agent harness container wrapper", version)]
 pub struct Cli {
@@ -127,6 +138,17 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub no_proxy: bool,
 
+    /// Network access for the sandbox.  `proxy` removes direct network access
+    /// and routes egress through orka's proxy, which admits only allowed
+    /// hosts; `host` leaves egress unrestricted.
+    #[arg(long, value_enum, default_value = "proxy", global = true)]
+    pub network: NetworkMode,
+
+    /// Allow egress to HOST (ports 80 and 443) or HOST:PORT.  `*.example.com`
+    /// matches subdomains.  Repeatable.
+    #[arg(long, value_name = "HOST[:PORT]", global = true)]
+    pub allow_host: Vec<String>,
+
     /// Mount only specific files into the container instead of the entire working
     /// directory. Repeatable. Each file is mounted at the same absolute path it
     /// has on the host. The container workdir is set to the invoking directory.
@@ -167,6 +189,16 @@ pub enum Commands {
     /// The directory persists after the container exits so any output can be
     /// retrieved.
     Tmp,
+
+    /// Internal: in-sandbox egress forwarder for the bubblewrap backend.
+    /// Relays 127.0.0.1:PORT to SOCKET and runs the command after `--`.
+    #[command(name = "__forward", hide = true)]
+    Forward {
+        #[arg(long)]
+        port: u16,
+        #[arg(long)]
+        socket: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]

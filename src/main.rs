@@ -9,6 +9,7 @@ mod cli;
 mod codex_overlay;
 mod config;
 mod docker;
+mod egress;
 mod expand;
 mod models_overlay;
 mod overlay;
@@ -76,6 +77,10 @@ fn run() -> Result<(), String> {
     let mut use_tmp = false;
     match cli.command {
         Some(Commands::Config { ref command }) => return run_config_command(command),
+        Some(Commands::Forward { port, ref socket }) => {
+            let code = egress::run_forwarder(port, socket, &container_args)?;
+            process::exit(code);
+        }
         Some(Commands::Tmp) => {
             if !cli.file.is_empty() {
                 return Err("tmp conflicts with --file".to_string());
@@ -180,6 +185,12 @@ fn run() -> Result<(), String> {
 
     // Collect volumes and env vars from all presets (if any), then from --env flags.
     let mut env_vars: Vec<(String, String)> = Vec::new();
+    // Egress allowlist: the harness's provider hosts, then presets, then
+    // config.yaml and --allow-host.
+    let mut allow_hosts: Vec<String> = egress::default_hosts(cli.harness)
+        .iter()
+        .map(|h| h.to_string())
+        .collect();
 
     if !cli.preset.is_empty() {
         let cfg_path = config::config_path();
@@ -227,7 +238,20 @@ fn run() -> Result<(), String> {
                 let (key, val_raw) = split_once_eq(raw);
                 env_vars.push((key.to_string(), expand::expand_value(val_raw)));
             }
+
+            allow_hosts.extend(env.allow_host.iter().cloned());
         }
+    }
+    allow_hosts.extend(cli.allow_host.iter().cloned());
+    let mut seen = std::collections::HashSet::new();
+    allow_hosts.retain(|h| seen.insert(h.clone()));
+    let egress_on = cli.network == cli::NetworkMode::Proxy;
+    // Validated before anything starts, so a typo fails the run up front.
+    let allowlist = egress::Allowlist::parse(&allow_hosts)?;
+    if egress_on && cli.engine.is_apple_container() {
+        return Err("--engine container does not support the egress proxy.\n\
+                    Pass --network host to run with unrestricted network access."
+            .to_string());
     }
 
     for raw in &cli.env {
@@ -272,10 +296,13 @@ fn run() -> Result<(), String> {
     // Credential proxy, on by default: the listener is owned by its serving
     // thread, which lives (and dies) with this process, i.e. exactly the
     // container run.
-    let mut proxy_env = if cli.no_proxy {
-        None
+    let (mut proxy_env, credential_port) = if cli.no_proxy {
+        (None, None)
     } else {
-        start_credential_proxy(cli.engine)?
+        match start_credential_proxy(cli.engine, egress_on)? {
+            Some((env, port)) => (Some(env), Some(port)),
+            None => (None, None),
+        }
     };
 
     // Pi and codex ignore the *_BASE_URL env vars — pi's catalog pins each SDK
@@ -333,6 +360,15 @@ fn run() -> Result<(), String> {
         }
     }
 
+    // _egress_proxy owns the socket directory and must outlive the run.
+    let _egress_proxy = egress_on
+        .then(|| egress::start(allowlist, credential_port))
+        .transpose()?;
+    let egress_cfg = _egress_proxy.as_ref().map(|p| docker::Egress {
+        socket: p.socket_path.clone(),
+        hosts: allow_hosts.clone(),
+    });
+
     let run_cfg = RunConfig {
         engine_binary: cli.engine.binary().to_string(),
         backend: cli.engine,
@@ -352,6 +388,7 @@ fn run() -> Result<(), String> {
         workdir,
         container_args,
         proxy: proxy_env,
+        egress: egress_cfg,
     };
 
     if cli.engine.is_bwrap() {
@@ -366,8 +403,15 @@ fn run() -> Result<(), String> {
 /// Only providers whose key is present on the host are put behind the proxy;
 /// the container sees the per-run token in their place.  Returns `None` when
 /// there is nothing to conceal.  A backend that cannot reach a host-side proxy
-/// is an error; `--no-proxy` is the only path to direct forwarding.
-fn start_credential_proxy(backend: cli::Backend) -> Result<Option<docker::ProxyEnv>, String> {
+/// is an error; `--no-proxy` is the only path to direct forwarding.  Also
+/// returns the proxy's host-side port.
+///
+/// Under egress the proxy binds host loopback only: the sandbox reaches it
+/// through the egress socket, at the forwarder's address.
+fn start_credential_proxy(
+    backend: cli::Backend,
+    egress: bool,
+) -> Result<Option<(docker::ProxyEnv, u16)>, String> {
     let non_empty = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let anthropic_key = non_empty("ANTHROPIC_API_KEY");
     let openai_key = non_empty("OPENAI_API_KEY");
@@ -376,9 +420,11 @@ fn start_credential_proxy(backend: cli::Backend) -> Result<Option<docker::ProxyE
     }
 
     if backend.is_apple_container() {
-        return Err("the credential proxy is not supported with --engine container.\n\
+        return Err(
+            "the credential proxy is not supported with --engine container.\n\
                     Pass --no-proxy to accept direct key forwarding."
-            .to_string());
+                .to_string(),
+        );
     }
 
     let mut upstreams = Vec::new();
@@ -400,22 +446,32 @@ fn start_credential_proxy(backend: cli::Backend) -> Result<Option<docker::ProxyE
     }
 
     let token = proxy::generate_token()?;
-    let bind_ip = proxy::resolve_bind_ip(backend.binary(), backend);
+    let bind_ip = if egress {
+        "127.0.0.1".to_string()
+    } else {
+        proxy::resolve_bind_ip(backend.binary(), backend)
+    };
     let p = proxy::start(&bind_ip, token.clone(), upstreams)?;
 
-    // bwrap shares the host network namespace, so loopback works directly;
+    // Under egress the forwarder relays to this proxy.  Otherwise bwrap
+    // shares the host network namespace, so loopback works directly, and
     // container engines resolve the alias added via --add-host.
-    let host = if backend.is_bwrap() {
-        "127.0.0.1"
+    let url = if egress {
+        format!("http://127.0.0.1:{}", egress::SANDBOX_PORT)
+    } else if backend.is_bwrap() {
+        format!("http://127.0.0.1:{}", p.port)
     } else {
-        "orka-proxy.internal"
+        format!("http://orka-proxy.internal:{}", p.port)
     };
-    Ok(Some(docker::ProxyEnv {
-        url: format!("http://{host}:{}", p.port),
-        token,
-        anthropic: anthropic_key.is_some(),
-        openai: openai_key.is_some(),
-    }))
+    Ok(Some((
+        docker::ProxyEnv {
+            url,
+            token,
+            anthropic: anthropic_key.is_some(),
+            openai: openai_key.is_some(),
+        },
+        p.port,
+    )))
 }
 
 /// Build a context snippet that is prepended to the agent's task prompt
@@ -656,6 +712,17 @@ fn merge_defaults(cli: &mut Cli, matches: &clap::ArgMatches, defaults: &config::
     cli.quiet |= defaults.quiet.unwrap_or(false);
     cli.preserve_container |= defaults.preserve_container.unwrap_or(false);
     cli.no_proxy |= defaults.no_proxy.unwrap_or(false);
+
+    if is_default("network") {
+        if let Some(v) = defaults.network {
+            cli.network = v;
+        }
+    }
+    if let Some(ref hosts) = defaults.allow_host {
+        let mut merged = hosts.clone();
+        merged.append(&mut cli.allow_host);
+        cli.allow_host = merged;
+    }
 }
 
 /// Error text for a preset that is not defined in `environments.yaml`.
@@ -1120,6 +1187,26 @@ mod tests {
         };
         merge_defaults(&mut cli, &matches, &defaults);
         assert_eq!(cli.preset, vec!["jira".to_string(), "rust".to_string()]);
+    }
+
+    #[test]
+    fn merge_defaults_applies_network_and_appends_allowed_hosts() {
+        let (mut cli, matches) = parse_cli(&["orka", "--allow-host", "b.com"]);
+        let defaults = config::Defaults {
+            network: Some(cli::NetworkMode::Host),
+            allow_host: Some(vec!["a.com".to_string()]),
+            ..Default::default()
+        };
+        merge_defaults(&mut cli, &matches, &defaults);
+        assert_eq!(cli.network, cli::NetworkMode::Host);
+        assert_eq!(
+            cli.allow_host,
+            vec!["a.com".to_string(), "b.com".to_string()]
+        );
+
+        let (mut cli, matches) = parse_cli(&["orka", "--network", "proxy"]);
+        merge_defaults(&mut cli, &matches, &defaults);
+        assert_eq!(cli.network, cli::NetworkMode::Proxy);
     }
 
     #[test]

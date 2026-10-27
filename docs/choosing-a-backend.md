@@ -67,4 +67,4 @@ orka --engine bubblewrap
 
 Use bubblewrap when you want the lowest runtime overhead and are comfortable managing the agent installation yourself. It is also useful when a container engine is not available or not permitted in your environment.
 
-The isolation model differs from OCI containers. Mounted paths are bind-mounted read-only; the namespace boundary is provided by Linux user namespaces rather than a container runtime. Network access inside the sandbox is unrestricted (agents need outbound internet access).
+The isolation model differs from OCI containers. Volumes are bind-mounted read-write unless the spec ends in `:ro`; system paths are read-only. The namespace boundary is provided by Linux user namespaces rather than a container runtime. The network namespace is unshared and egress goes through the [egress proxy](egress.md), as with the container engines; `--network host` shares the host network instead.

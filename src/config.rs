@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::cli::{Backend, Harness};
+use crate::cli::{Backend, Harness, NetworkMode};
 
 /// User defaults from `config.yaml`.  Every field is optional; absent fields
 /// leave the corresponding CLI default in place.
@@ -53,6 +53,10 @@ pub struct Defaults {
     /// Always forward provider API keys directly instead of concealing them
     /// behind the per-run credential proxy, as if `--no-proxy`.
     pub no_proxy: Option<bool>,
+    /// Default network mode, as if passed with `--network`.
+    pub network: Option<NetworkMode>,
+    /// Hosts allowed on every run, as if passed with `--allow-host`.
+    pub allow_host: Option<Vec<String>>,
 }
 
 /// Per-harness extra CLI arguments.
@@ -144,6 +148,10 @@ pub struct Environment {
     /// `KEY=VALUE` pairs, same format as `docker --env`.
     #[serde(default)]
     pub env: Vec<String>,
+
+    /// `HOST` or `HOST:PORT` egress entries, same format as `--allow-host`.
+    #[serde(default, rename = "allow-host")]
+    pub allow_host: Vec<String>,
 }
 
 /// Returns the canonical path to the environments config file,
@@ -385,6 +393,25 @@ environments:
         let path = std::path::Path::new("/tmp/orka-nonexistent-config-xyz.yaml");
         let d = load_defaults(path).unwrap();
         assert!(d.engine.is_none());
+    }
+
+    #[test]
+    fn network_keys_bind() {
+        let d: Defaults = try_parse("network: host\nallow-host:\n  - github.com\n").unwrap();
+        assert_eq!(d.network, Some(NetworkMode::Host));
+        assert_eq!(
+            d.allow_host.as_deref(),
+            Some(&["github.com".to_string()][..])
+        );
+
+        let cfg: Config = try_parse(
+            "environments:\n  gh:\n    allow-host:\n      - api.github.com\n      - github.com:22\n",
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.environments["gh"].allow_host,
+            ["api.github.com", "github.com:22"]
+        );
     }
 
     #[test]

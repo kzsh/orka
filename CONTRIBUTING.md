@@ -21,6 +21,15 @@ rebuild.
 cargo test
 ```
 
+Unit tests sit at the bottom of each module. `tests/` holds end-to-end tests that run the built binary; `tests/egress_bwrap.rs` drives a real bubblewrap sandbox and skips itself where bwrap cannot create a network namespace.
+
+`tests/engines.rs` runs against a live Docker or Podman and is ignored by default. The first run builds orka's images, which takes several minutes and needs network access. It requires `script` from util-linux, and the network control case needs internet access.
+
+```sh
+ORKA_E2E_ENGINE=docker cargo test --test engines -- --ignored
+ORKA_E2E_ENGINE=podman cargo test --test engines -- --ignored
+```
+
 ## Source layout
 
 | Path | Contents |
@@ -29,6 +38,7 @@ cargo test
 | `src/docker.rs` | `RunConfig`, image tag logic, engine command builders |
 | `src/bwrap.rs` | Bubblewrap backend |
 | `src/proxy.rs` | Per-run credential-injecting reverse proxy |
+| `src/egress.rs` | Egress allowlist, Unix-socket forward proxy, and the in-sandbox forwarder |
 | `src/overlay.rs` | Shared staging for container-scoped harness config overlays |
 | `src/models_overlay.rs` | Container-scoped pi `models.json` overlay routing providers to the proxy |
 | `src/codex_overlay.rs` | Container-scoped codex `config.toml` overlay routing OpenAI to the proxy |

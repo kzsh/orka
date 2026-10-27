@@ -57,6 +57,15 @@ impl ProxyEnv {
     }
 }
 
+/// Egress settings for a run under `--network proxy`.
+pub struct Egress {
+    /// Host path of the egress proxy socket, mounted at
+    /// [`crate::egress::SANDBOX_SOCKET`].
+    pub socket: String,
+    /// Allowlist entries as given, for the banner.
+    pub hosts: Vec<String>,
+}
+
 /// Everything the caller needs to communicate to the build+run sequence.
 pub struct RunConfig {
     /// Binary name of the container engine (e.g. "docker", "podman").
@@ -89,6 +98,9 @@ pub struct RunConfig {
     /// When set, provider keys are replaced by the per-run proxy token and
     /// base-URL overrides pointing at the credential proxy.
     pub proxy: Option<ProxyEnv>,
+    /// `Some` removes the sandbox's network access and routes egress through
+    /// the proxy socket; `None` leaves the engine's networking unrestricted.
+    pub egress: Option<Egress>,
 }
 
 /// A bind mount requested through `--volume`, a preset entry, or one of the
@@ -190,6 +202,11 @@ fn banner_with_home(label: &str, cfg: &RunConfig, home: &str) -> String {
         for (source, container) in &cfg.shadow_volumes {
             out.push_str(&mount_line(source, container, home, " (read-only)"));
         }
+    }
+    match &cfg.egress {
+        None => out.push_str("Egress: unrestricted (--network host)\n"),
+        Some(e) if e.hosts.is_empty() => out.push_str("Egress: none\n"),
+        Some(e) => out.push_str(&format!("Egress: {}\n", e.hosts.join(", "))),
     }
     out.push_str(RULE);
     out
@@ -789,11 +806,26 @@ fn push_isolation_args(
         cmd.push(s("--cap-drop=ALL"));
     }
 
-    // The credential proxy listens on the host; `host-gateway` makes the
-    // engine resolve this name to its own gateway so the container can reach
-    // it without orka knowing the address in advance.
-    if cfg.proxy.is_some() {
-        cmd.push(s("--add-host=orka-proxy.internal:host-gateway"));
+    match cfg.egress {
+        // No interfaces but loopback.  The entrypoint relays the sandbox's
+        // 127.0.0.1:SANDBOX_PORT to the mounted socket, and the credential
+        // proxy is reached through that same relay.
+        Some(ref e) => {
+            cmd.push(s("--network=none"));
+            cmd.push(s("--volume"));
+            cmd.push(format!("{}:{}", e.socket, crate::egress::SANDBOX_SOCKET));
+            for (k, v) in crate::egress::sandbox_env(&e.hosts) {
+                cmd.push(s("--env"));
+                cmd.push(format!("{k}={v}"));
+            }
+        }
+        // The credential proxy listens on the host; `host-gateway` makes the
+        // engine resolve this name to its own gateway so the container can
+        // reach it without orka knowing the address in advance.
+        None if cfg.proxy.is_some() => {
+            cmd.push(s("--add-host=orka-proxy.internal:host-gateway"));
+        }
+        None => {}
     }
 
     // Apple's `container` has no --security-opt and rejects unknown flags.
@@ -1009,7 +1041,7 @@ mod tests {
     fn banner_without_presets_or_mounts_omits_those_lines() {
         assert_eq!(
             banner_with_home("pi", &make_cfg(Harness::Pi), "/home/u"),
-            "=====================\nOrka: pi\n====================="
+            "=====================\nOrka: pi\nEgress: unrestricted (--network host)\n====================="
         );
     }
 
@@ -1019,7 +1051,7 @@ mod tests {
         cfg.presets = vec!["jira".to_string(), "rust".to_string()];
         assert_eq!(
             banner_with_home("pi (bwrap)", &cfg, "/home/u"),
-            "=====================\nOrka: pi (bwrap)\nPresets: jira, rust\n====================="
+            "=====================\nOrka: pi (bwrap)\nPresets: jira, rust\nEgress: unrestricted (--network host)\n====================="
         );
     }
 
@@ -1030,7 +1062,7 @@ mod tests {
         cfg.shadow_volumes = vec![("/tmp/empty".to_string(), "/work/.env".to_string())];
         assert_eq!(
             banner_with_home("pi", &cfg, "/home/u"),
-            "=====================\nOrka: pi\nMounts:\n  /src/proj -> /work\n  /tmp/empty -> /work/.env (read-only)\n====================="
+            "=====================\nOrka: pi\nMounts:\n  /src/proj -> /work\n  /tmp/empty -> /work/.env (read-only)\nEgress: unrestricted (--network host)\n====================="
         );
     }
 
@@ -1047,7 +1079,7 @@ mod tests {
         )];
         assert_eq!(
             banner_with_home("pi", &cfg, "/home/u"),
-            "=====================\nOrka: pi\nMounts:\n  ~/src/proj (mirror)\n  ~ -> /work\n  /tmp/x/models.json -> ~/.pi/agent/models.json (read-only)\n====================="
+            "=====================\nOrka: pi\nMounts:\n  ~/src/proj (mirror)\n  ~ -> /work\n  /tmp/x/models.json -> ~/.pi/agent/models.json (read-only)\nEgress: unrestricted (--network host)\n====================="
         );
     }
 
@@ -1071,6 +1103,7 @@ mod tests {
             workdir: "/work".to_string(),
             container_args: vec![],
             proxy: None,
+            egress: None,
         }
     }
 
@@ -1514,6 +1547,87 @@ mod tests {
         assert!(!cmd.iter().any(|a| a.starts_with("OPENAI_API_KEY=")));
         assert!(!cmd.iter().any(|a| a.starts_with("OPEN_ROUTER_KEY=")));
         assert!(cmd.contains(&"ORKA_PROXY=ANTHROPIC_API_KEY".to_string()));
+    }
+
+    fn egress(hosts: &[&str]) -> Egress {
+        Egress {
+            socket: "/tmp/orka-egress-x/egress.sock".to_string(),
+            hosts: hosts.iter().map(|h| h.to_string()).collect(),
+        }
+    }
+
+    /// Under egress every harness runs without a network, with the socket
+    /// mounted and the proxy env set.  The credential proxy is reached through
+    /// the same relay, so the host-gateway alias must be absent.
+    #[test]
+    fn egress_removes_network_and_mounts_the_socket_for_every_harness() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+        for sub in [".pi", ".claude", ".codex"] {
+            std::fs::create_dir_all(format!("{home}/{sub}")).unwrap();
+        }
+        for harness in [Harness::Pi, Harness::Claude, Harness::Codex] {
+            let mut cfg = make_cfg(harness);
+            cfg.egress = Some(egress(&[]));
+            cfg.proxy = Some(ProxyEnv {
+                url: "http://127.0.0.1:3128".to_string(),
+                token: "tok".to_string(),
+                anthropic: true,
+                openai: true,
+            });
+            let cmd = match harness {
+                Harness::Pi => run_pi_command_args("img", 1000, 1000, ALL_CAPS, &cfg),
+                Harness::Claude => run_claude_command_args("img", 1000, 1000, ALL_CAPS, &cfg),
+                Harness::Codex => run_codex_command_args("img", 1000, 1000, ALL_CAPS, &cfg),
+            }
+            .unwrap();
+
+            assert!(cmd.contains(&"--network=none".to_string()), "{cmd:?}");
+            assert!(cmd.contains(&format!(
+                "/tmp/orka-egress-x/egress.sock:{}",
+                crate::egress::SANDBOX_SOCKET
+            )));
+            assert!(cmd.contains(&"HTTPS_PROXY=http://127.0.0.1:3128".to_string()));
+            assert!(!cmd.iter().any(|a| a.starts_with("--add-host")), "{cmd:?}");
+            assert!(cmd.contains(&"ANTHROPIC_BASE_URL=http://127.0.0.1:3128/anthropic".to_string()));
+        }
+    }
+
+    /// The live engine tests exercise the pi image only; every entrypoint
+    /// must start the same relay for the other harnesses to have a network.
+    #[test]
+    fn every_entrypoint_starts_the_egress_relay() {
+        for (name, script) in [
+            ("entrypoint.sh", ENTRYPOINT_SH),
+            ("entrypoint.claude.sh", ENTRYPOINT_CLAUDE_SH),
+            ("entrypoint.codex.sh", ENTRYPOINT_CODEX_SH),
+        ] {
+            assert!(
+                script.contains(
+                    "socat TCP-LISTEN:\"$ORKA_EGRESS_PORT\",bind=127.0.0.1,fork,reuseaddr \\\n    UNIX-CONNECT:\"$ORKA_EGRESS_SOCKET\" &"
+                ),
+                "{name} does not start the egress relay"
+            );
+            let relay = script.find("socat TCP-LISTEN").unwrap();
+            let harness = script.rfind("\"$@\"").unwrap();
+            assert!(relay < harness, "{name} starts the relay after the harness");
+        }
+    }
+
+    #[test]
+    fn without_egress_the_network_is_left_alone() {
+        let cmd = run_args_for(Harness::Pi, Backend::Docker);
+        assert!(!cmd.iter().any(|a| a.starts_with("--network")), "{cmd:?}");
+        assert!(!cmd.iter().any(|a| a.contains("_PROXY=")), "{cmd:?}");
+    }
+
+    #[test]
+    fn banner_reports_egress_allowlist() {
+        let mut cfg = make_cfg(Harness::Pi);
+        cfg.egress = Some(egress(&["api.anthropic.com", "github.com:22"]));
+        assert!(banner_with_home("pi", &cfg, "/home/u")
+            .contains("\nEgress: api.anthropic.com, github.com:22\n"));
+        cfg.egress = Some(egress(&[]));
+        assert!(banner_with_home("pi", &cfg, "/home/u").contains("\nEgress: none\n"));
     }
 
     #[test]

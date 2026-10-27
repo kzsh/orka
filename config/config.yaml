@@ -32,6 +32,11 @@
 #   preserve-container - keep containers after they exit  (true | false)
 #   no-proxy        - forward provider API keys directly instead of the
 #                     per-run credential proxy            (true | false)
+#   network         - proxy: egress only to allowed hosts through orka's
+#                     egress proxy; host: unrestricted     (proxy | host)
+#   allow-host      - hosts allowed on every run (same as --allow-host);
+#                     HOST admits ports 80 and 443, HOST:PORT one port,
+#                     *.example.com any subdomain
 
 # engine: podman
 # harness: pi
@@ -56,3 +61,6 @@
 # quiet: false
 # preserve-container: false
 # no-proxy: false
+# network: proxy
+# allow-host:
+#   - github.com

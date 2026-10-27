@@ -9,6 +9,9 @@ host filesystem beyond what you explicitly mount in. API keys and other
 environment variables are passed in selectively rather than inherited from the
 host shell environment wholesale. All Linux capabilities are dropped at
 container start (`--cap-drop=ALL`); the agent cannot acquire elevated privileges.
+The sandbox has no network access of its own: outbound connections go through
+orka's [egress proxy](egress.md), which admits only allowed hosts, unless
+`--network host` is given.
 Apple's `container` only accepts that flag from 0.12.0 onwards, so orka probes
 for it and omits it on older versions, where each container has its own VM.
 
@@ -104,7 +107,7 @@ as the invoking user directly.
 
 Before the image build, orka prints the harness in use (with `(bwrap)` appended
 under bubblewrap), any active presets — including always-on ones from
-`config.yaml` — and every mount:
+`config.yaml` — every mount, and the egress allowlist:
 
 ```
 =====================
@@ -116,6 +119,7 @@ Mounts:
   /opt/toolchains/rust -> /opt/rust
   /tmp/orka-shadow/empty -> ~/src/proj/.env (read-only)
   /tmp/orka-overlay/models.json -> ~/.pi/agent/models.json (read-only)
+Egress: api.anthropic.com, api.openai.com
 =====================
 ```
 

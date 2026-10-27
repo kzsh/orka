@@ -9,6 +9,8 @@
 # volumes  - list of host_path[:container_path][:ro] entries. The container
 #            path defaults to the host path; a trailing :ro mounts read-only.
 # env      - list of KEY=VALUE pairs (Docker --env). Optional.
+# allow-host - list of HOST or HOST:PORT entries the sandbox may reach
+#            through orka's egress proxy (same as --allow-host). Optional.
 #
 # A leading ~ is expanded to $HOME at runtime in both volumes and env
 # values. Shell variables (e.g. $PATH, $JAVA_HOME) in env values are

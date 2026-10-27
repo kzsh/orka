@@ -6,7 +6,7 @@ Three agent harnesses are supported: [pi](https://pi.earendil.works), [claude-co
 
 Container engine backends (Docker, Podman, and Apple `container` in alpha) build an OCI image on first run and cache it for subsequent runs. The bubblewrap backend skips the image build entirely and runs the agent binary directly on the host.
 
-See [getting started](docs/getting-started.md), [what is orka](docs/what-is-orka.md), [how it works](docs/how-it-works.md), [choosing a backend](docs/choosing-a-backend.md), [writing a preset](docs/writing-a-preset.md), [shell completions](docs/shell-completions.md), [invocations](docs/invocations.md), [credential proxy](docs/credential-proxy.md), or [supported platforms](docs/supported-platforms.md) for more details.
+See [getting started](docs/getting-started.md), [what is orka](docs/what-is-orka.md), [how it works](docs/how-it-works.md), [choosing a backend](docs/choosing-a-backend.md), [writing a preset](docs/writing-a-preset.md), [shell completions](docs/shell-completions.md), [invocations](docs/invocations.md), [credential proxy](docs/credential-proxy.md), [egress](docs/egress.md), or [supported platforms](docs/supported-platforms.md) for more details.
 
 ## Install
 
@@ -75,6 +75,8 @@ orka scratchpad
 | `--harness-config <DIR>` | Use `DIR` on the host for the harness's state instead of `~/.pi`, `~/.claude`, or `~/.codex`. Created if absent; the harness still sees its default path inside the sandbox. |
 | `--preserve-container` | Keep the container after it exits instead of removing it automatically. |
 | `--no-proxy` | Forward provider API keys directly into the container instead of concealing them behind the per-run [credential proxy](docs/credential-proxy.md). |
+| `--network <MODE>` | `proxy` (default): no direct network; egress only to allowed hosts through orka's [egress proxy](docs/egress.md). `host`: unrestricted egress. |
+| `--allow-host <HOST[:PORT]>` | Allow egress to `HOST` (ports 80 and 443) or `HOST:PORT`. `*.example.com` matches subdomains. Repeatable. |
 | `--no-cache` | Rebuild the agent image without Docker layer cache. |
 | `--quiet` | Suppress image build output. |
 | `--dry-run` | Print commands without running them. |
@@ -98,7 +100,7 @@ See [shell completions](docs/shell-completions.md) for per-shell installation pa
 
 ## Presets
 
-Presets are named configurations defined in `~/.config/orka/environments.yaml`. Each preset can specify volumes to mount and environment variables to inject. Presets can be stacked with multiple `--preset` flags.
+Presets are named configurations defined in `~/.config/orka/environments.yaml`. Each preset can specify volumes to mount, environment variables to inject, and hosts to allow through the egress proxy. Presets can be stacked with multiple `--preset` flags.
 
 Presets you want on every run can be listed under `preset` in `config.yaml` instead of being typed each time. Naming an always-on preset again on the command line is a no-op, not a duplicate mount.
 
@@ -124,10 +126,12 @@ curl -Lo ~/.config/orka/config.yaml \
 | `harness-args` | Extra arguments per harness, forwarded to the agent. |
 | `preset` | Presets applied to every run, as if passed with `--preset`. |
 | `env` | `KEY=VALUE` pairs injected into every run, as if passed with `--env`. |
+| `network` | Default network mode: `proxy`, `host`. |
+| `allow-host` | Hosts allowed on every run, as if passed with `--allow-host`. |
 | `volume` | Paths mounted on every run, as if passed with `--volume`. |
 | `no-cache`, `verbose`, `quiet`, `preserve-container`, `no-proxy` | Set the corresponding flag on every run (`true` or `false`). |
 
-A flag supplied on the command line takes precedence over the config file value. `preset`, `env`, and `volume` are additive: command-line values are appended to the configured ones. Boolean keys can only turn a flag on, since the flags have no negated form.
+A flag supplied on the command line takes precedence over the config file value. `preset`, `env`, `volume`, and `allow-host` are additive: command-line values are appended to the configured ones. Boolean keys can only turn a flag on, since the flags have no negated form.
 
 `harness-args` sets agent flags you would otherwise type after `--` on every run. They are placed ahead of any arguments you do pass after `--`, so a trailing prompt stays last:
 

@@ -40,11 +40,14 @@ When the route cannot be established — the user's config already points a prox
 
 ## Reaching the proxy
 
-The container reaches the proxy through `orka-proxy.internal`, added with `--add-host=orka-proxy.internal:host-gateway` (Docker 20.10+, Podman 4.1+). The bubblewrap backend shares the host network namespace and uses `127.0.0.1` directly.
+Under `--network proxy`, the default, the sandbox has no network of its own and reaches the proxy through the [egress](egress.md) forwarder at `http://127.0.0.1:3128`, which relays base-URL requests to the proxy. The proxy then binds host loopback only.
+
+Under `--network host`, the container reaches the proxy through `orka-proxy.internal`, added with `--add-host=orka-proxy.internal:host-gateway` (Docker 20.10+, Podman 4.1+), and the bubblewrap backend shares the host network namespace and uses `127.0.0.1` directly.
 
 ## Exposure
 
 - The container-to-proxy hop is plain HTTP on a host-local interface; the proxy-to-provider hop is TLS.
+- Under `--network proxy` the proxy binds `127.0.0.1` and is reached only through the egress socket. The remaining points apply to `--network host`.
 - Under Docker, the proxy binds only to the bridge gateway address, so nothing off the host can reach it. Under Podman and bubblewrap fallback cases it binds all interfaces and prints a notice; the per-run token is then the access control. The token grants use of this proxy's pinned upstreams for the lifetime of the run — never the keys themselves.
 - The agent can still spend your API quota through the proxy while it runs. Concealment stops exfiltration of the keys, not use of them.
 

@@ -84,6 +84,15 @@ environments:
 
 The `~` prefix is expanded to `$HOME` at runtime — you do not need to write the full path.
 
+If the tool fetches from the network, list the hosts it needs under `allow-host`; the sandbox reaches no other host. For bun, installing packages needs the npm registry:
+
+```yaml
+    allow-host:
+      - registry.npmjs.org
+```
+
+See [egress](egress.md) for the entry format.
+
 ## Step 5: verify
 
 Run with the preset and confirm the tool is available inside the container:
@@ -102,7 +111,7 @@ Presets compose. If your project uses bun and also needs a language runtime from
 orka --preset bun --preset python
 ```
 
-Volumes and env vars from all named presets are merged in order.
+Volumes, env vars, and allowed hosts from all named presets are merged in order.
 
 Presets you want in every session — access to an issue tracker, for example — can be listed under `preset` in `~/.config/orka/config.yaml` instead:
 

@@ -37,6 +37,10 @@ pub fn run(cfg: &RunConfig) -> Result<(), String> {
     exec(&cmd)
 }
 
+/// Where the orka binary appears inside the sandbox to act as the egress
+/// forwarder.
+const FORWARDER_PATH: &str = "/run/orka/orka";
+
 fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
     let mut cmd = vec![s("bwrap")];
@@ -89,10 +93,30 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
         ro_bind_try(&mut cmd, path);
     }
 
-    // Namespace isolation: unshare everything except the network (agents need
-    // the internet).
+    // Namespace isolation.  Under egress the network namespace is unshared
+    // too, leaving only a private loopback; the mounted socket is the way
+    // out.  Otherwise the host network is shared.
     cmd.push(s("--unshare-all"));
-    cmd.push(s("--share-net"));
+    let forwarder = match cfg.egress {
+        Some(ref e) => {
+            cmd.extend([
+                s("--bind"),
+                e.socket.clone(),
+                s(crate::egress::SANDBOX_SOCKET),
+            ]);
+            // orka itself relays the sandbox's loopback port to the socket.
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("cannot locate the orka binary: {e}"))?
+                .to_string_lossy()
+                .into_owned();
+            cmd.extend([s("--ro-bind"), exe, s(FORWARDER_PATH)]);
+            true
+        }
+        None => {
+            cmd.push(s("--share-net"));
+            false
+        }
+    };
     cmd.push(s("--die-with-parent"));
 
     // Working directory.
@@ -107,6 +131,11 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
 
     for (key, val) in &cfg.env_vars {
         setenv(&mut cmd, key, val);
+    }
+    if let Some(ref e) = cfg.egress {
+        for (key, val) in crate::egress::sandbox_env(&e.hosts) {
+            setenv(&mut cmd, &key, &val);
+        }
     }
     // Provider credentials: token + base-URL overrides under the proxy,
     // host keys forwarded verbatim otherwise (see docker::push_credential_env).
@@ -138,7 +167,18 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
         }
     }
 
-    // Agent binary then forwarded arguments.
+    // Agent binary then forwarded arguments, behind the forwarder under egress.
+    if forwarder {
+        cmd.extend([
+            s(FORWARDER_PATH),
+            s("__forward"),
+            s("--port"),
+            crate::egress::SANDBOX_PORT.to_string(),
+            s("--socket"),
+            s(crate::egress::SANDBOX_SOCKET),
+            s("--"),
+        ]);
+    }
     cmd.push(binary);
     cmd.extend(cfg.container_args.iter().cloned());
 
@@ -454,6 +494,7 @@ mod tests {
             workdir: "/work".to_string(),
             container_args: vec![],
             proxy: None,
+            egress: None,
         };
         (cfg, dir)
     }
@@ -850,6 +891,67 @@ mod tests {
             normalize_mount_paths(vec![s("/"), s("/definitely/not/here")]),
             Vec::<String>::new()
         );
+    }
+
+    fn with_egress(cfg: &mut RunConfig) {
+        cfg.egress = Some(crate::docker::Egress {
+            socket: "/tmp/orka-egress-x/egress.sock".to_string(),
+            hosts: vec![],
+        });
+    }
+
+    /// Under egress the network namespace is unshared, the socket and orka
+    /// itself are bound, and the agent runs behind the forwarder.
+    #[test]
+    fn egress_unshares_net_and_wraps_the_agent_in_the_forwarder() {
+        let (mut cfg, _dir) = make_cfg(Harness::Pi);
+        cfg.container_args = vec!["task".to_string()];
+        with_egress(&mut cfg);
+        let cmd = build_command(&cfg).unwrap();
+
+        assert!(cmd.contains(&"--unshare-all".to_string()));
+        assert!(!cmd.contains(&"--share-net".to_string()), "{cmd:?}");
+        assert!(cmd.windows(3).any(|w| w[0] == "--bind"
+            && w[1] == "/tmp/orka-egress-x/egress.sock"
+            && w[2] == crate::egress::SANDBOX_SOCKET));
+        let exe = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(cmd
+            .windows(3)
+            .any(|w| w[0] == "--ro-bind" && w[1] == exe && w[2] == FORWARDER_PATH));
+
+        let fwd = cmd
+            .windows(2)
+            .position(|w| w[0] == FORWARDER_PATH && w[1] == "__forward")
+            .unwrap();
+        let sep = fwd + cmd[fwd..].iter().position(|a| a == "--").unwrap();
+        assert_eq!(
+            cmd[fwd..sep],
+            [
+                FORWARDER_PATH.to_string(),
+                "__forward".to_string(),
+                "--port".to_string(),
+                crate::egress::SANDBOX_PORT.to_string(),
+                "--socket".to_string(),
+                crate::egress::SANDBOX_SOCKET.to_string(),
+            ]
+        );
+        assert!(cmd[sep + 1].ends_with("/pi"));
+        assert_eq!(cmd.last().unwrap(), "task");
+        assert!(cmd.windows(3).any(|w| w[0] == "--setenv"
+            && w[1] == "HTTPS_PROXY"
+            && w[2] == format!("http://127.0.0.1:{}", crate::egress::SANDBOX_PORT)));
+    }
+
+    #[test]
+    fn without_egress_the_host_network_is_shared_and_the_agent_runs_directly() {
+        let (cfg, _dir) = make_cfg(Harness::Pi);
+        let cmd = build_command(&cfg).unwrap();
+        assert!(cmd.contains(&"--share-net".to_string()));
+        assert!(!cmd.contains(&"__forward".to_string()));
+        assert!(!cmd.iter().any(|a| a == "HTTPS_PROXY"));
     }
 
     #[test]
