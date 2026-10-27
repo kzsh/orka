@@ -2,6 +2,8 @@
 
 ## latest
 
+- Direct key forwarding now requires `--no-proxy`. When `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set and the credential proxy cannot be set up, the run aborts; previously orka forwarded the keys directly, with a warning when the user's `models.json` or `config.toml` blocked proxy routing and with a note under `--engine container`. Pass `--no-proxy` (or `no-proxy: true` in `config.yaml`) to restore direct forwarding in those cases.
+
 - The container user's home directory is the host `$HOME`, passed as the `USER_HOME` build argument. It was fixed at `/home/$USER`, while `~/.pi`, `~/.claude`, `~/.codex`, and `~/.agents` are mounted at host-home paths; on macOS, where homes live under `/Users`, the harness found its state directory empty.
 
 - A trailing `:ro` on a volume now mounts it read-only, in presets and in `--volume`. The suffix was documented in `docs/writing-a-preset.md` and used by the shipped `bun` preset, but never parsed: it was taken as part of the container path. Docker and Podman absorbed it from the `host:container:ro` form by accident; the short `host:ro` form, and both forms under bubblewrap, mounted at a destination named `ro` or failed with `Destination is not a directory ro`. A preset volume whose container path is not absolute is now rejected by name, as `--volume` already did.

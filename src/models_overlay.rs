@@ -18,8 +18,7 @@ use crate::overlay::{self, BuildError};
 /// container path to mount it over.
 ///
 /// Errors describe why the proxied keys cannot reach the proxy — an existing
-/// user route or an unreadable file — so the caller can warn and fall back to
-/// direct key forwarding.
+/// user route or an unreadable file — so the caller can abort with a reason.
 ///
 /// `pi_host_dir` is the host directory holding pi's state (`~/.pi` unless
 /// `--harness-config` redirects it); `pi_sandbox_dir` is where that directory

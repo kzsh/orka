@@ -281,11 +281,9 @@ fn run() -> Result<(), String> {
     // Pi and codex ignore the *_BASE_URL env vars — pi's catalog pins each SDK
     // baseURL, codex reads only `openai_base_url` from its config.toml — so
     // each is routed to the proxy by a read-only overlay mounted over its own
-    // config file inside the container.  When the user's own config blocks
-    // that route, warn and fall back to direct forwarding.  A state directory
-    // orka cannot read or write aborts the run instead: falling back there
-    // would silently hand the real keys to the agent for a reason the user
-    // never chose.
+    // config file inside the container.  Any failure to build that route
+    // aborts the run: falling back would hand the real keys to the agent for
+    // a reason the user never chose.  `--no-proxy` is the explicit opt-in.
     // _harness_overlay_tmp owns the overlay file and must outlive the run.
     let mut _harness_overlay_tmp: Option<tempfile::TempDir> = None;
     if let Some(p) = proxy_env.take() {
@@ -325,10 +323,12 @@ fn run() -> Result<(), String> {
                 ));
             }
             Some(Err(err)) => {
-                let msg = err.message();
-                eprintln!(
-                    "orka: warning: {msg}; forwarding provider API keys directly for this run"
-                );
+                return Err(format!(
+                    "{}\n\
+                     refusing to run: the credential proxy cannot be routed for this harness.\n\
+                     Fix the config file, or pass --no-proxy to accept direct key forwarding.",
+                    err.message()
+                ));
             }
         }
     }
@@ -365,22 +365,20 @@ fn run() -> Result<(), String> {
 ///
 /// Only providers whose key is present on the host are put behind the proxy;
 /// the container sees the per-run token in their place.  Returns `None` when
-/// there is nothing to conceal or the backend cannot reach a host-side proxy,
-/// in which case keys are forwarded directly as if `--no-proxy` were given.
+/// there is nothing to conceal.  A backend that cannot reach a host-side proxy
+/// is an error; `--no-proxy` is the only path to direct forwarding.
 fn start_credential_proxy(backend: cli::Backend) -> Result<Option<docker::ProxyEnv>, String> {
-    if backend.is_apple_container() {
-        eprintln!(
-            "orka: note: the credential proxy is not supported with --engine container; \
-             forwarding provider API keys directly"
-        );
-        return Ok(None);
-    }
-
     let non_empty = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let anthropic_key = non_empty("ANTHROPIC_API_KEY");
     let openai_key = non_empty("OPENAI_API_KEY");
     if anthropic_key.is_none() && openai_key.is_none() {
         return Ok(None);
+    }
+
+    if backend.is_apple_container() {
+        return Err("the credential proxy is not supported with --engine container.\n\
+                    Pass --no-proxy to accept direct key forwarding."
+            .to_string());
     }
 
     let mut upstreams = Vec::new();

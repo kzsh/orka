@@ -7,7 +7,7 @@ orka -- "fix the build"             # keys concealed behind the proxy
 orka --no-proxy -- "fix the build"  # keys forwarded directly
 ```
 
-The proxy is skipped automatically, with keys forwarded directly, when neither `ANTHROPIC_API_KEY` nor `OPENAI_API_KEY` is set on the host, or under `--engine container` (a note is printed).
+The proxy is skipped when neither `ANTHROPIC_API_KEY` nor `OPENAI_API_KEY` is set on the host. Otherwise, orka never falls back to direct forwarding on its own: where the proxy cannot be set up, the run aborts and names `--no-proxy` as the opt-in. This includes `--engine container`, which cannot reach a host-side proxy.
 
 ## How it works
 
@@ -36,7 +36,7 @@ Pi's model catalog pins each SDK's base URL explicitly, so only a provider-level
 
 Codex resolves the built-in `openai` provider's endpoint from `openai_base_url` alone, and entries under `model_providers` cannot override built-in provider ids. The merged `config.toml` keeps the user's comments and formatting.
 
-When the route cannot be established — the user's config already points a proxied provider elsewhere (routing the token to an endpoint that expects the real key), codex's `model_provider` selects a provider the proxy does not cover, or the file cannot be parsed — orka warns and forwards the keys directly for that run.
+When the route cannot be established — the user's config already points a proxied provider elsewhere (routing the token to an endpoint that expects the real key), codex's `model_provider` selects a provider the proxy does not cover, or the file cannot be parsed — orka refuses to run. Fix the file or pass `--no-proxy`.
 
 ## Reaching the proxy
 
