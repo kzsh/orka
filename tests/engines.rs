@@ -325,6 +325,30 @@ fn pi_managed_install_is_masked() {
     );
 }
 
+/// The bundled skill is mounted read-only over pi's skills directory and
+/// hides a host copy without modifying it.
+#[test]
+#[ignore = "needs ORKA_E2E_ENGINE=docker|podman"]
+fn bundled_skill_replaces_the_host_copy_read_only() {
+    let env = setup();
+    let harness = harness_dir(&env, "pi-skill");
+    let host_copy = harness.join("agent/skills/orka");
+    std::fs::create_dir_all(&host_copy).unwrap();
+    std::fs::write(host_copy.join("SKILL.md"), "stale host copy\n").unwrap();
+
+    let probe = "d=~/.pi/agent/skills/orka; printf 'head=%s\\n' \"$(sed -n 2p $d/SKILL.md)\"; \
+                 ls $d/references/egress.md >/dev/null && echo refs=ok; \
+                 (echo x > $d/SKILL.md) 2>/dev/null && echo write=ok || echo write=refused";
+    let out = orka_with_harness(&env, &harness, &[], &[], probe).out;
+    assert!(out.contains("head=name: orka\n"), "{out}");
+    assert!(out.contains("refs=ok\n"), "{out}");
+    assert!(out.contains("write=refused\n"), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(host_copy.join("SKILL.md")).unwrap(),
+        "stale host copy\n"
+    );
+}
+
 #[test]
 #[ignore = "needs ORKA_E2E_ENGINE=docker|podman"]
 fn agent_exit_status_propagates() {

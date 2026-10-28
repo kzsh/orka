@@ -16,6 +16,7 @@ mod overlay;
 mod proxy;
 mod scratchpad;
 mod shadow;
+mod skill;
 
 use cli::{Cli, Commands, ConfigCommand};
 use docker::RunConfig;
@@ -359,6 +360,22 @@ fn run() -> Result<(), String> {
             }
         }
     }
+
+    // The bundled orka skill, mounted read-only over the harness's skills
+    // directory.  It documents the sandbox and is not needed to run, so a
+    // failure to stage it only costs the skill.  _skill_tmp owns the staged
+    // files and must outlive the run.
+    let state = docker::harness_state_dir(cli.harness, harness_config.as_deref(), &home)?;
+    let _skill_tmp = match skill::stage(cli.harness, (&state.0, &state.1), &home) {
+        Ok(staged) => {
+            shadow_volumes.extend(staged.mounts);
+            Some(staged.tmp)
+        }
+        Err(e) => {
+            eprintln!("orka: warning: {e}; the orka skill is unavailable this session");
+            None
+        }
+    };
 
     // _egress_proxy owns the socket directory and must outlive the run.
     let _egress_proxy = egress_on

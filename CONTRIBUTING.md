@@ -10,8 +10,9 @@ cargo build --release
 ```
 
 The Dockerfiles (`Dockerfile`, `Dockerfile.base`, `Dockerfile.claude`,
-`Dockerfile.codex`), the entrypoint scripts, and the config templates under
-`config/` are embedded in the binary at compile time via `include_str!`. The
+`Dockerfile.codex`), the entrypoint scripts, the config templates under
+`config/`, and the orka skill (`skill/SKILL.md` plus every page under `docs/`)
+are embedded in the binary at compile time via `include_str!`. The
 released binary is self-contained, and changing any of those files requires a
 rebuild.
 
@@ -38,6 +39,8 @@ ORKA_E2E_ENGINE=podman cargo test --test engines -- --ignored
 | `src/docker.rs` | `RunConfig`, image tag logic, engine command builders |
 | `src/bwrap.rs` | Bubblewrap backend |
 | `src/proxy.rs` | Per-run credential-injecting reverse proxy |
+| `src/skill.rs` | Bundled `orka` skill: file list, staging, and per-harness mount points |
+| `skill/` | The skill's `SKILL.md` |
 | `src/egress.rs` | Egress allowlist, Unix-socket forward proxy, and the in-sandbox forwarder |
 | `src/overlay.rs` | Shared staging for container-scoped harness config overlays |
 | `src/models_overlay.rs` | Container-scoped pi `models.json` overlay routing providers to the proxy |

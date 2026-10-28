@@ -211,3 +211,33 @@ fn malformed_allowed_host_aborts_before_the_sandbox_starts() {
     assert!(!stdout(&out).contains("ran"));
     assert!(String::from_utf8_lossy(&out.stderr).contains("invalid allowed host"));
 }
+
+/// The bundled skill is visible at pi's skills directory and read-only; a
+/// host copy there, and one in ~/.agents/skills, are hidden and untouched.
+#[test]
+fn bundled_skill_replaces_host_copies_read_only() {
+    let Some(env) = setup() else { return };
+    let own = env.home.join(".pi/agent/skills/orka");
+    let agents = env.home.join(".agents/skills/orka");
+    for dir in [&own, &agents] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), "stale host copy\n").unwrap();
+    }
+    let probe = "for d in ~/.pi/agent/skills/orka ~/.agents/skills/orka; do \
+                   printf 'head=%s\\n' \"$(sed -n 2p $d/SKILL.md)\"; \
+                   ls $d/references/egress.md >/dev/null && echo refs=ok; \
+                   (echo x > $d/SKILL.md) 2>/dev/null && echo write=ok || echo write=refused; \
+                 done";
+    let out = orka(&env, &[], &[], probe);
+    let text = stdout(&out);
+    assert_eq!(text.matches("head=name: orka\n").count(), 2, "{text}");
+    assert_eq!(text.matches("refs=ok\n").count(), 2, "{text}");
+    assert_eq!(text.matches("write=refused\n").count(), 2, "{text}");
+    assert!(!text.contains("stale host copy"), "{text}");
+    for dir in [&own, &agents] {
+        assert_eq!(
+            std::fs::read_to_string(dir.join("SKILL.md")).unwrap(),
+            "stale host copy\n"
+        );
+    }
+}

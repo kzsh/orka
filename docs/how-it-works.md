@@ -44,6 +44,27 @@ The container reads nothing there — it runs its own pi, installed into
 The bubblewrap backend executes the host's pi, so the two directories stay
 visible there.
 
+## The orka skill
+
+orka bundles a skill named `orka`: a `SKILL.md` describing the sandbox and how
+to configure it, every page under `docs/` in `references/`, and the config
+templates in `config/`. Each run writes it to a temp directory and mounts that
+read-only at:
+
+| Harness | Mount point |
+|---|---|
+| pi | `~/.pi/agent/skills/orka` |
+| claude | `~/.claude/skills/orka` |
+| codex | `/etc/codex/skills/orka` |
+
+The mount hides an existing host `orka/` skill for the session, and so does a
+second mount over `~/.agents/skills/orka` when that exists, since pi and codex
+also read `~/.agents/skills`. Nothing is written to the host apart from the
+empty `orka/` directory needed as a mount point in pi's and claude's state
+directories, so sessions outside orka do not see the skill, and editing a host
+copy does not change what the sandboxed agent reads. Under `--harness-config`
+the mount point is created in that directory instead.
+
 ## Backend
 
 orka supports two classes of backend.

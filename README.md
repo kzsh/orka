@@ -158,6 +158,12 @@ Orka automatically mounts `~/.agents` into the container when that directory exi
 
 Without the mount, skills stored in `~/.agents/skills/` would be invisible inside the container. No configuration is required; the mount happens whenever the directory is present.
 
+## The orka skill
+
+Each session gets a bundled `orka` skill that explains the sandbox to the agent: what is mounted, why a file reads as empty, why a request was refused by the egress proxy, how credentials are proxied, and which flag or config entry the user needs to change any of it. It includes the full documentation for the running orka version.
+
+The skill is mounted read-only over `orka/` in the harness's skills directory (`~/.pi/agent/skills/` for pi, `~/.claude/skills/` for claude, `/etc/codex/skills/` for codex), hiding any existing `orka/` there and in `~/.agents/skills/` for that session. The host copy is never written, so sessions outside orka do not see it. See [how it works](docs/how-it-works.md#the-orka-skill).
+
 ## Shadowing sensitive files
 
 Files matching patterns in an `orkashadow` file are replaced with empty read-only stubs inside the container. The agent can see the filename but cannot read or write the content.
