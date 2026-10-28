@@ -77,8 +77,7 @@ file_sha256() {
         return
     fi
 
-    # No checksum tool available; skip verification.
-    printf ''
+    die "sha256sum, shasum, or openssl is required to verify the download."
 }
 
 # ---------------------------------------------------------------------------
@@ -381,33 +380,29 @@ case "$first_bytes" in
         ;;
 esac
 
-# Verify checksum if a SHA256SUMS file is available for this release.
-# This is intentionally opportunistic: if the file is not published (which
-# is the case for the rolling latest releases today), we skip verification
-# rather than failing. Once checksums are added to the publish workflow the
-# verification will run automatically on the next install.
+# Verify against the release's SHA256SUMS, written by scripts/publish.sh.
+# Missing sums, an unlisted asset, or a mismatch all abort the install.
+# This catches corruption and truncation; it does not authenticate the
+# release, since the sums come from the same place as the binary.
 checksums_url="https://github.com/$REPO/releases/download/$tag/SHA256SUMS"
 checksums_file="$(mktemp)"
-if download_file "$checksums_url" "$checksums_file" 2>/dev/null; then
-    first="$(head -c 15 "$checksums_file" 2>/dev/null || true)"
-    case "$first" in
-        "<!DOCTYPE html"* | "<html"*)
-            rm -f "$checksums_file"
-            ;;
-        *)
-            expected="$(awk -v a="$asset" '$2 == a || $2 == "./" a { print $1; exit }' "$checksums_file" || true)"
-            if [ -n "$expected" ]; then
-                actual="$(file_sha256 "$tmp_file")"
-                if [ -n "$actual" ] && [ "$actual" != "$expected" ]; then
-                    rm -f "$checksums_file" "$tmp_file"
-                    die "Checksum mismatch for $asset. Expected: $expected  Got: $actual"
-                fi
-                step "Checksum verified"
-            fi
-            rm -f "$checksums_file"
-            ;;
-    esac
+if ! download_file "$checksums_url" "$checksums_file" 2>/dev/null; then
+    rm -f "$checksums_file" "$tmp_file"
+    die "Release '$tag' has no SHA256SUMS; refusing to install an unverified binary."
 fi
+# sha256sum marks binary-mode entries with a '*' before the filename.
+expected="$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1; exit }' "$checksums_file")"
+rm -f "$checksums_file"
+if [ -z "$expected" ]; then
+    rm -f "$tmp_file"
+    die "SHA256SUMS for '$tag' does not list $asset."
+fi
+actual="$(file_sha256 "$tmp_file")"
+if [ "$actual" != "$expected" ]; then
+    rm -f "$tmp_file"
+    die "Checksum mismatch for $asset. Expected: $expected  Got: $actual"
+fi
+step "Checksum verified"
 
 # Install the binary.
 mkdir -p "$BIN_DIR"

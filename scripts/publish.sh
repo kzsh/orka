@@ -10,7 +10,9 @@
 # With --release: creates (or recreates) a versioned GitHub release with
 # both versioned and unversioned artifacts, and tags the current commit in
 # the local repo.  If the release already exists on GitHub it is deleted
-# and recreated, and the local git tag is force-updated.
+# and recreated, and the local git tag is force-updated.  Refuses to run
+# unless the working tree is clean and HEAD is the commit that changed the
+# version in Cargo.toml, so the tag lands on the bump commit.
 #
 # Prerequisites:
 #   - gh (GitHub CLI): https://cli.github.com
@@ -39,8 +41,27 @@ command -v gh &>/dev/null || {
     exit 1
 }
 
-VERSION="$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')"
+# Reads stdin so the same parse serves the working tree and git revisions.
+cargo_version() { grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/'; }
+
+VERSION="$(cargo_version < Cargo.toml)"
 VERSION_TAG="v$VERSION"
+
+if [[ "$DO_RELEASE" == true ]]; then
+    if [[ -n "$(git status --porcelain)" ]]; then
+        echo "error: working tree has uncommitted changes; commit or stash before --release."
+        exit 1
+    fi
+    # A root commit has no parent to compare against and counts as the bump.
+    if git rev-parse -q --verify HEAD~1 >/dev/null; then
+        PREV_VERSION="$(git show HEAD~1:Cargo.toml | cargo_version)"
+        if [[ "$PREV_VERSION" == "$VERSION" ]]; then
+            echo "error: HEAD does not change the version in Cargo.toml (still $VERSION);"
+            echo "       --release must run on the version-bump commit."
+            exit 1
+        fi
+    fi
+fi
 
 mapfile -t unversioned < <(find "$DIST" -maxdepth 1 -name "orka-*" -not -name "orka-$VERSION-*" -type f | sort)
 
@@ -63,6 +84,14 @@ else
     TAG="latest"
     artifacts=("${unversioned[@]}")
 fi
+
+# install.sh refuses any release without this file. Bare filenames, so the
+# entries match asset names as uploaded.
+(
+    cd "$DIST"
+    for f in "${artifacts[@]}"; do basename "$f"; done | xargs sha256sum
+) > "$DIST/SHA256SUMS"
+artifacts+=("$DIST/SHA256SUMS")
 
 echo "Tag:        $TAG"
 echo "Repo:       $REPO"
