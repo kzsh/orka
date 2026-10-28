@@ -21,7 +21,7 @@ rebuild.
 cargo test
 ```
 
-Unit tests sit at the bottom of each module. `tests/` holds end-to-end tests that run the built binary; `tests/egress_bwrap.rs` drives a real bubblewrap sandbox and skips itself where bwrap cannot create a network namespace.
+Unit tests sit at the bottom of each module. `tests/` holds end-to-end tests that run the built binary; `tests/bwrap.rs` drives a real bubblewrap sandbox and skips itself where bwrap cannot create a network namespace.
 
 `tests/engines.rs` runs against a live Docker or Podman and is ignored by default. The first run builds orka's images, which takes several minutes and needs network access. It requires `script` from util-linux, and the network control case needs internet access.
 

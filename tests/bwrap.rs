@@ -1,4 +1,4 @@
-//! End-to-end egress checks against a real bubblewrap sandbox.
+//! End-to-end checks against a real bubblewrap sandbox.
 //!
 //! The harness binary is a shim that execs its arguments, so
 //! `orka --engine bubblewrap -- sh -c '<probe>'` runs the probe inside the
