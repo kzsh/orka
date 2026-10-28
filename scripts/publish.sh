@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 #
-# Publish dist/ artifacts to GitHub releases on kzsh/orka.
+# Publish dist/ artifacts as a versioned GitHub release on kzsh/orka, with
+# the version taken from Cargo.toml.
 #
-# Without --release: uploads unversioned artifacts to a rolling "latest"
-# GitHub release.  No versioned release entity is created and no git tag
-# is applied.  Useful for pushing an updated binary without bumping the
-# version.
+# Each release carries every binary under a versioned and an unversioned
+# name, plus SHA256SUMS; install.sh and the README fetch the unversioned
+# names through GitHub's releases/latest/download redirect.  The release is
+# marked Latest only when its version is the highest stable one published,
+# so a patch to an older line does not take over default installs.
+# Versions with a pre-release suffix (0.2.0-rc1) are published as GitHub
+# pre-releases and never marked Latest.
 #
-# With --release: creates (or recreates) a versioned GitHub release with
-# both versioned and unversioned artifacts, and tags the current commit in
-# the local repo.  If the release already exists on GitHub it is deleted
-# and recreated, and the local git tag is force-updated.  Refuses to run
-# unless the working tree is clean and HEAD is the commit that changed the
-# version in Cargo.toml, so the tag lands on the bump commit.
+# Published versions are immutable: if the release already exists the
+# script exits without uploading.  It refuses to run unless the working
+# tree is clean and HEAD is the commit that changed the version, and it
+# tags HEAD locally and on GitHub, so HEAD must already be pushed.
 #
 # Prerequisites:
 #   - gh (GitHub CLI): https://cli.github.com
@@ -20,21 +22,17 @@
 #   - dist/ populated by scripts/build.sh
 #
 # Usage:
-#   ./scripts/publish.sh             # rolling latest
-#   ./scripts/publish.sh --release   # versioned release + git tag
+#   ./scripts/publish.sh
 
 set -euo pipefail
 
 REPO="kzsh/orka"
 DIST="${DIST:-dist}"
-DO_RELEASE=false
 
-for arg in "$@"; do
-    case "$arg" in
-        --release) DO_RELEASE=true ;;
-        *) echo "error: unknown argument: $arg"; exit 1 ;;
-    esac
-done
+if [[ $# -gt 0 ]]; then
+    echo "error: unknown argument: $1"
+    exit 1
+fi
 
 command -v gh &>/dev/null || {
     echo "error: gh not found. Install from https://cli.github.com"
@@ -45,22 +43,31 @@ command -v gh &>/dev/null || {
 cargo_version() { grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/'; }
 
 VERSION="$(cargo_version < Cargo.toml)"
-VERSION_TAG="v$VERSION"
+TAG="v$VERSION"
 
-if [[ "$DO_RELEASE" == true ]]; then
-    if [[ -n "$(git status --porcelain)" ]]; then
-        echo "error: working tree has uncommitted changes; commit or stash before --release."
+if [[ -n "$(git status --porcelain)" ]]; then
+    echo "error: working tree has uncommitted changes; commit or stash before publishing."
+    exit 1
+fi
+# A root commit has no parent to compare against and counts as the bump.
+if git rev-parse -q --verify HEAD~1 >/dev/null; then
+    PREV_VERSION="$(git show HEAD~1:Cargo.toml | cargo_version)"
+    if [[ "$PREV_VERSION" == "$VERSION" ]]; then
+        echo "error: HEAD does not change the version in Cargo.toml (still $VERSION);"
+        echo "       publish must run on the version-bump commit."
         exit 1
     fi
-    # A root commit has no parent to compare against and counts as the bump.
-    if git rev-parse -q --verify HEAD~1 >/dev/null; then
-        PREV_VERSION="$(git show HEAD~1:Cargo.toml | cargo_version)"
-        if [[ "$PREV_VERSION" == "$VERSION" ]]; then
-            echo "error: HEAD does not change the version in Cargo.toml (still $VERSION);"
-            echo "       --release must run on the version-bump commit."
-            exit 1
-        fi
-    fi
+fi
+if gh release view "$TAG" --repo "$REPO" &>/dev/null; then
+    echo "$TAG already exists on $REPO; bump the version to publish. Nothing uploaded."
+    exit 0
+fi
+# Checked before upload so a stale local tag cannot leave a published
+# release with no matching tag.
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null &&
+    [[ "$(git rev-parse "$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+    echo "error: local tag $TAG exists on another commit; delete it or bump the version."
+    exit 1
 fi
 
 mapfile -t unversioned < <(find "$DIST" -maxdepth 1 -name "orka-*" -not -name "orka-$VERSION-*" -type f | sort)
@@ -70,20 +77,14 @@ if [[ ${#unversioned[@]} -eq 0 ]]; then
     exit 1
 fi
 
-if [[ "$DO_RELEASE" == true ]]; then
-    TAG="$VERSION_TAG"
-    versioned=()
-    for f in "${unversioned[@]}"; do
-        base="$(basename "$f")"
-        dest="$DIST/orka-$VERSION-${base#orka-}"  # orka-x86_64-... -> orka-0.0.1-x86_64-...
-        cp "$f" "$dest"
-        versioned+=("$dest")
-    done
-    artifacts=("${versioned[@]}" "${unversioned[@]}")
-else
-    TAG="latest"
-    artifacts=("${unversioned[@]}")
-fi
+versioned=()
+for f in "${unversioned[@]}"; do
+    base="$(basename "$f")"
+    dest="$DIST/orka-$VERSION-${base#orka-}"  # orka-x86_64-... -> orka-0.0.1-x86_64-...
+    cp "$f" "$dest"
+    versioned+=("$dest")
+done
+artifacts=("${versioned[@]}" "${unversioned[@]}")
 
 # install.sh refuses any release without this file. Bare filenames, so the
 # entries match asset names as uploaded.
@@ -93,35 +94,49 @@ fi
 ) > "$DIST/SHA256SUMS"
 artifacts+=("$DIST/SHA256SUMS")
 
+# GitHub marks the newest release Latest by default, whatever its version.
+# sort -V orders x.y.z correctly but places 1.0.0-rc1 after 1.0.0, so only
+# suffix-free versions take part in the comparison.
+if [[ "$VERSION" == *-* ]]; then
+    release_flags=(--prerelease --latest=false)
+else
+    highest="$(
+        {
+            gh release list --repo "$REPO" --limit 1000 \
+                --exclude-drafts --exclude-pre-releases \
+                --json tagName -q '.[].tagName'
+            echo "$TAG"
+        } | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1
+    )"
+    if [[ "$highest" == "$TAG" ]]; then
+        release_flags=(--latest)
+    else
+        release_flags=(--latest=false)
+    fi
+fi
+
 echo "Tag:        $TAG"
 echo "Repo:       $REPO"
+echo "Flags:      ${release_flags[*]}"
 echo "Artifacts:"
 for f in "${artifacts[@]}"; do
     printf "  %s\n" "$(basename "$f")"
 done
 echo ""
 
-if gh release view "$TAG" --repo "$REPO" &>/dev/null; then
-    if [[ "$DO_RELEASE" == true ]]; then
-        echo "$TAG already exists on $REPO — deleting and re-releasing."
-    fi
-    gh release delete "$TAG" --repo "$REPO" --cleanup-tag --yes
-fi
-
+# Without --target, gh creates a missing tag from the default branch tip
+# instead of HEAD.
 gh release create "$TAG" \
     --repo "$REPO" \
+    --target "$(git rev-parse HEAD)" \
     --title "$TAG" \
     --notes '' \
+    "${release_flags[@]}" \
     "${artifacts[@]}"
 
-if [[ "$DO_RELEASE" == true ]]; then
-    if git rev-parse "$TAG" &>/dev/null; then
-        git tag -f "$TAG"
-        echo "Re-tagged local commit $(git rev-parse --short HEAD) as $TAG"
-    else
-        git tag "$TAG"
-        echo "Tagged local commit $(git rev-parse --short HEAD) as $TAG"
-    fi
+if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+    git tag "$TAG"
 fi
+echo "Tagged local commit $(git rev-parse --short HEAD) as $TAG"
 
 echo "Published: https://github.com/$REPO/releases/tag/$TAG"

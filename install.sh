@@ -340,25 +340,29 @@ elif [ "$os" = "linux" ]; then
     platform_label="Linux ($arch, $libc)"
 fi
 
-# Resolve release tag and asset name.
+# Resolve release and asset name.  Every release (tag "v0.0.1") carries
+# each binary twice:
+#   orka-<target>          unversioned
+#   orka-0.0.1-<target>    versioned (no leading 'v' in the filename)
 #
-# Rolling releases use tag "latest" and unversioned asset names:
-#   orka-<target>
-#
-# Versioned releases use tag "v0.0.1" and versioned asset names:
-#   orka-0.0.1-<target>    (note: no leading 'v' in the asset filename)
+# "latest" goes through GitHub's releases/latest/download redirect, which
+# follows the release marked Latest; publish.sh marks the highest version.
+# If a publish lands between the binary and SHA256SUMS downloads, the two
+# come from different releases and the checksum check aborts the install.
 version="$(normalize_version "$RELEASE")"
 validate_version "$version"
 
 if [ "$version" = "latest" ]; then
     tag="latest"
     asset="orka-$target"
+    release_url="https://github.com/$REPO/releases/latest/download"
 else
     tag="v$version"
     asset="orka-$version-$target"
+    release_url="https://github.com/$REPO/releases/download/$tag"
 fi
 
-download_url="https://github.com/$REPO/releases/download/$tag/$asset"
+download_url="$release_url/$asset"
 
 # Print plan.
 step "Installing orka"
@@ -384,7 +388,7 @@ esac
 # Missing sums, an unlisted asset, or a mismatch all abort the install.
 # This catches corruption and truncation; it does not authenticate the
 # release, since the sums come from the same place as the binary.
-checksums_url="https://github.com/$REPO/releases/download/$tag/SHA256SUMS"
+checksums_url="$release_url/SHA256SUMS"
 checksums_file="$(mktemp)"
 if ! download_file "$checksums_url" "$checksums_file" 2>/dev/null; then
     rm -f "$checksums_file" "$tmp_file"
