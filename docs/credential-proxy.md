@@ -55,4 +55,5 @@ Under `--network host`, the container reaches the proxy through `orka-proxy.inte
 
 - `OPEN_ROUTER_KEY` has no base-URL env override, so it cannot be routed through the proxy. While the proxy is active it is withheld from the container entirely and OpenRouter models are unavailable; pass `--no-proxy` to use them.
 - The mounted overlay is read-only, so a harness write to its own config file fails inside the container while the proxy is active: `~/.pi/agent/models.json` for pi, `~/.codex/config.toml` for codex.
+- The allowlist sees the `CONNECT` authority, not the encrypted payload. A tunnel to an allowed host can carry a different `Host` header, and a shared CDN that routes on it forwards the request to a destination the allowlist never named, so an allowed host is a channel to any host. See [egress](egress.md).
 - Provider credentials stored inside mounted agent config directories (`~/.pi`, `~/.claude`, `~/.codex`), such as OAuth tokens or `auth.json` keys, are outside the proxy's reach. Shadow those files if they must stay hidden — see [shadow files](shadow-files.md).
