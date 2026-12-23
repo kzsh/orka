@@ -78,6 +78,8 @@ mod tests {
             token: "tok".to_string(),
             anthropic: false,
             openai: true,
+            gemini: false,
+            fireworks: false,
         }
     }
 

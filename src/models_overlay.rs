@@ -83,7 +83,8 @@ fn merge(host_json: Option<&str>, proxy: &ProxyEnv) -> Result<String, String> {
 }
 
 /// Proxied provider names with their proxy base URLs, mirroring pi's built-in
-/// catalog values: anthropic's excludes `/v1`, openai's includes it.
+/// catalog values: anthropic's excludes `/v1`, openai's includes it, google's
+/// includes `/v1beta`, and fireworks' includes `/inference`.
 fn routes(proxy: &ProxyEnv) -> Vec<(&'static str, String)> {
     let mut routes = Vec::new();
     if proxy.anthropic {
@@ -91,6 +92,12 @@ fn routes(proxy: &ProxyEnv) -> Vec<(&'static str, String)> {
     }
     if proxy.openai {
         routes.push(("openai", format!("{}/openai/v1", proxy.url)));
+    }
+    if proxy.gemini {
+        routes.push(("google", format!("{}/google/v1beta", proxy.url)));
+    }
+    if proxy.fireworks {
+        routes.push(("fireworks", format!("{}/fireworks/inference", proxy.url)));
     }
     routes
 }
@@ -106,7 +113,25 @@ mod tests {
             token: "tok".to_string(),
             anthropic,
             openai,
+            gemini: false,
+            fireworks: false,
         }
+    }
+
+    #[test]
+    fn gemini_and_fireworks_routes_mirror_pi_catalog_suffixes() {
+        let mut p = proxy(false, false);
+        p.gemini = true;
+        p.fireworks = true;
+        let out = parse(&merge(None, &p).unwrap());
+        assert_eq!(
+            out["providers"]["google"]["baseUrl"],
+            "http://orka-proxy.internal:5000/google/v1beta"
+        );
+        assert_eq!(
+            out["providers"]["fireworks"]["baseUrl"],
+            "http://orka-proxy.internal:5000/fireworks/inference"
+        );
     }
 
     fn parse(s: &str) -> serde_json::Value {

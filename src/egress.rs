@@ -47,7 +47,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// OpenShell's example provider profiles.
 pub fn default_hosts(harness: Harness) -> &'static [&'static str] {
     match harness {
-        Harness::Pi => &["api.anthropic.com", "api.openai.com"],
+        Harness::Pi => &[
+            "api.anthropic.com",
+            "api.openai.com",
+            "generativelanguage.googleapis.com",
+            "api.fireworks.ai",
+        ],
         Harness::Claude => &["api.anthropic.com", "statsig.anthropic.com", "sentry.io"],
         Harness::Codex => &[
             "api.openai.com",

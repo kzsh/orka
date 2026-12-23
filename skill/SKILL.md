@@ -64,7 +64,7 @@ Clients that ignore the proxy variables cannot connect at all. `ssh` needs `Prox
 
 ## Credentials
 
-If `ORKA_PROXY` is set, the provider keys it names (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) hold a per-run token, not the real key. orka's credential proxy swaps in the real key for requests to the provider's API, reached through `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL`. The token is useless anywhere else; this is intentional. `OPEN_ROUTER_KEY` is withheld while the proxy is active. The user passes `--no-proxy` to forward real keys instead.
+If `ORKA_PROXY` is set, the provider keys it names hold a per-run token, not the real key. orka's credential proxy swaps in the real key for requests to the provider's API: Anthropic and OpenAI are reached through `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL`, Gemini and Fireworks through the `models.json` overlay's provider base URLs. The token is useless anywhere else; this is intentional. `OPEN_ROUTER_KEY` is withheld while the proxy is active. The user passes `--no-proxy` to forward real keys instead.
 
 Other secrets reach the sandbox only as environment variables the user configured (`--env`, preset `env`, `config.yaml` `env`), except under bubblewrap, where the host environment is currently inherited.
 

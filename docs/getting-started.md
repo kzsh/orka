@@ -37,6 +37,8 @@ All three harnesses read API keys from your host environment. orka passes the fo
 |---|---|
 | `ANTHROPIC_API_KEY` | `claude` harness (required); `pi` harness when running Anthropic models |
 | `OPENAI_API_KEY` | `codex` harness (required); `pi` harness when running OpenAI models |
+| `GEMINI_API_KEY` | `pi` harness when running Gemini models |
+| `FIREWORKS_API_KEY` | `pi` harness when running Fireworks models |
 | `OPEN_ROUTER_KEY` | `pi` harness when routing through OpenRouter |
 
 Export the relevant key(s) in your shell profile (`~/.bashrc`, `~/.zshrc`, etc.):
@@ -44,6 +46,8 @@ Export the relevant key(s) in your shell profile (`~/.bashrc`, `~/.zshrc`, etc.)
 ```sh
 export ANTHROPIC_API_KEY=sk-ant-...
 export OPENAI_API_KEY=sk-...
+export GEMINI_API_KEY=AIza...
+export FIREWORKS_API_KEY=fw_...
 export OPEN_ROUTER_KEY=sk-or-...
 ```
 

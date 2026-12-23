@@ -146,7 +146,13 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
             }
         }
         None => {
-            for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPEN_ROUTER_KEY"] {
+            for key in [
+                "ANTHROPIC_API_KEY",
+                "OPENAI_API_KEY",
+                "OPEN_ROUTER_KEY",
+                "GEMINI_API_KEY",
+                "FIREWORKS_API_KEY",
+            ] {
                 setenv(&mut cmd, key, &std::env::var(key).unwrap_or_default());
             }
         }
@@ -622,6 +628,8 @@ mod tests {
             token: "tok".to_string(),
             anthropic: false,
             openai: true,
+            gemini: false,
+            fireworks: false,
         });
         let cmd = build_command(&cfg).unwrap();
         let found = cmd.windows(3).any(|w| {

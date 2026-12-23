@@ -129,6 +129,7 @@ const SKIP_REQUEST_HEADERS: &[&str] = &[
     "expect",
     "authorization",
     "x-api-key",
+    "x-goog-api-key",
     "proxy-authorization",
 ];
 
@@ -182,7 +183,9 @@ fn handle(mut request: tiny_http::Request, token: &str, upstreams: &[Upstream]) 
 /// header its SDK uses.
 fn authorized(request: &tiny_http::Request, token: &str) -> bool {
     request.headers().iter().any(|h| {
-        (h.field.equiv("authorization") || h.field.equiv("x-api-key"))
+        (h.field.equiv("authorization")
+            || h.field.equiv("x-api-key")
+            || h.field.equiv("x-goog-api-key"))
             && credential_matches(h.value.as_str(), token)
     })
 }

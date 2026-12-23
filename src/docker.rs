@@ -31,6 +31,8 @@ pub struct ProxyEnv {
     pub token: String,
     pub anthropic: bool,
     pub openai: bool,
+    pub gemini: bool,
+    pub fireworks: bool,
 }
 
 impl ProxyEnv {
@@ -51,6 +53,16 @@ impl ProxyEnv {
             pairs.push((s("OPENAI_API_KEY"), self.token.clone()));
             pairs.push((s("OPENAI_BASE_URL"), format!("{}/openai/v1", self.url)));
             proxied.push("OPENAI_API_KEY");
+        }
+        // Gemini and Fireworks have no base-URL env override pi honors; the
+        // models.json overlay routes them.
+        if self.gemini {
+            pairs.push((s("GEMINI_API_KEY"), self.token.clone()));
+            proxied.push("GEMINI_API_KEY");
+        }
+        if self.fireworks {
+            pairs.push((s("FIREWORKS_API_KEY"), self.token.clone()));
+            proxied.push("FIREWORKS_API_KEY");
         }
         pairs.push((s("ORKA_PROXY"), proxied.join(" ")));
         pairs
@@ -747,7 +759,13 @@ fn push_credential_env(cmd: &mut Vec<String>, cfg: &RunConfig) {
             }
         }
         None => {
-            for key in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPEN_ROUTER_KEY"] {
+            for key in [
+                "ANTHROPIC_API_KEY",
+                "OPENAI_API_KEY",
+                "OPEN_ROUTER_KEY",
+                "GEMINI_API_KEY",
+                "FIREWORKS_API_KEY",
+            ] {
                 env(s(key), std::env::var(key).unwrap_or_default());
             }
         }
@@ -1537,6 +1555,8 @@ mod tests {
             token: "tok".to_string(),
             anthropic: true,
             openai: false,
+            gemini: false,
+            fireworks: false,
         });
         let cmd = run_pi_command_args("orka:latest", 1000, 1000, ALL_CAPS, &cfg).unwrap();
 
@@ -1573,6 +1593,8 @@ mod tests {
                 token: "tok".to_string(),
                 anthropic: true,
                 openai: true,
+                gemini: false,
+                fireworks: false,
             });
             let cmd = match harness {
                 Harness::Pi => run_pi_command_args("img", 1000, 1000, ALL_CAPS, &cfg),

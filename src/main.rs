@@ -432,7 +432,13 @@ fn start_credential_proxy(
     let non_empty = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let anthropic_key = non_empty("ANTHROPIC_API_KEY");
     let openai_key = non_empty("OPENAI_API_KEY");
-    if anthropic_key.is_none() && openai_key.is_none() {
+    let gemini_key = non_empty("GEMINI_API_KEY");
+    let fireworks_key = non_empty("FIREWORKS_API_KEY");
+    if anthropic_key.is_none()
+        && openai_key.is_none()
+        && gemini_key.is_none()
+        && fireworks_key.is_none()
+    {
         return Ok(None);
     }
 
@@ -461,6 +467,22 @@ fn start_credential_proxy(
             value: format!("Bearer {key}"),
         });
     }
+    if let Some(ref key) = gemini_key {
+        upstreams.push(proxy::Upstream {
+            prefix: "/google",
+            base: "https://generativelanguage.googleapis.com".to_string(),
+            header: "x-goog-api-key",
+            value: key.clone(),
+        });
+    }
+    if let Some(ref key) = fireworks_key {
+        upstreams.push(proxy::Upstream {
+            prefix: "/fireworks",
+            base: "https://api.fireworks.ai".to_string(),
+            header: "x-api-key",
+            value: key.clone(),
+        });
+    }
 
     let token = proxy::generate_token()?;
     let bind_ip = if egress {
@@ -486,6 +508,8 @@ fn start_credential_proxy(
             token,
             anthropic: anthropic_key.is_some(),
             openai: openai_key.is_some(),
+            gemini: gemini_key.is_some(),
+            fireworks: fireworks_key.is_some(),
         },
         p.port,
     )))
