@@ -66,7 +66,14 @@ if gh release view "$TAG" --repo "$REPO" &>/dev/null; then
     release_exists=1
 fi
 
-if [[ $replace -eq 0 ]]; then
+if [[ $replace -eq 1 && $release_exists -eq 1 ]]; then
+    # Replace mode: re-uploading an existing pre-release.  The version is
+    # unchanged by design, so the bump check below does not apply.
+    :
+elif [[ $replace -eq 0 && $release_exists -eq 1 ]]; then
+    echo "$TAG already exists on $REPO; bump the version to publish. Nothing uploaded."
+    exit 0
+else
     # A root commit has no parent to compare against and counts as the bump.
     if git rev-parse -q --verify HEAD~1 >/dev/null; then
         PREV_VERSION="$(git show HEAD~1:Cargo.toml | cargo_version)"
@@ -76,10 +83,6 @@ if [[ $replace -eq 0 ]]; then
             exit 1
         fi
     fi
-    if [[ $release_exists -eq 1 ]]; then
-        echo "$TAG already exists on $REPO; bump the version to publish. Nothing uploaded."
-        exit 0
-    fi
     # Checked before upload so a stale local tag cannot leave a published
     # release with no matching tag.
     if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null &&
@@ -87,9 +90,6 @@ if [[ $replace -eq 0 ]]; then
         echo "error: local tag $TAG exists on another commit; delete it or bump the version."
         exit 1
     fi
-elif [[ $release_exists -eq 0 ]]; then
-    echo "error: $TAG does not exist on $REPO; this version has not been published yet."
-    exit 1
 fi
 
 mapfile -t unversioned < <(find "$DIST" -maxdepth 1 -name "orka-*" -not -name "orka-$VERSION-*" -type f | sort)
