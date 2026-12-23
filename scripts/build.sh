@@ -10,6 +10,9 @@
 # publish.sh uploads whatever it finds in dist/.  Pass --linux-only to build
 # the Linux targets on their own.
 #
+# dist/ is cleared before building, so it holds exactly one release's
+# artifacts; a partial build therefore discards the other platform's files.
+#
 # Requirements: the union of both scripts' requirements. See each for detail.
 #
 # Usage:
@@ -41,7 +44,7 @@ Usage: build.sh [OPTIONS]
   --clean        Discard the remote build directory before the macOS build
   -h, --help     Show this message
 
-Output goes to dist/, or to $DIST when set.
+Output goes to dist/, or to $DIST when set.  dist/ is cleared first.
 EOF
 }
 
@@ -87,6 +90,11 @@ if [[ "$DO_MACOS" -eq 1 && -z "$HOST" ]]; then
     echo "       pass --host, or skip it with --linux-only" >&2
     exit 2
 fi
+
+# Stale artifacts from a previous version would ride along into
+# publish.sh's upload; dist/ holds exactly one release's set.  Cleared after
+# the checks above so a failed invocation cannot destroy an existing dist/.
+rm -rf "$DIST"
 
 if [[ "$DO_LINUX" -eq 1 ]]; then
     echo "==> Linux targets"
