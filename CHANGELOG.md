@@ -2,7 +2,9 @@
 
 ## latest
 
-- The pi harness supports Google Gemini and Fireworks models. `GEMINI_API_KEY` and `FIREWORKS_API_KEY` on the host are proxied like the Anthropic and OpenAI keys: the container receives the per-run token, pi's `models.json` overlay routes the `google` and `fireworks` providers through the proxy, and `--no-proxy` forwards both keys directly. Pi's egress allowlist gains `generativelanguage.googleapis.com` and `api.fireworks.ai`.
+- `--provider` restricts key loading to the named providers (`anthropic`, `openai`, `gemini`, `fireworks`, `openrouter`), repeatable. Without it, orka loads every provider key present in the host environment, as before. The restriction covers both proxied and `--no-proxy` direct forwarding. The claude and codex harnesses each imply their own provider (`anthropic` and `openai`), load no other provider keys, and reject `--provider`.
+
+- The pi harness supports Google Gemini, Fireworks, and OpenRouter models. `GEMINI_API_KEY`, `FIREWORKS_API_KEY`, and `OPENROUTER_API_KEY` on the host are proxied like the Anthropic and OpenAI keys: the container receives the per-run token, pi's `models.json` overlay routes the `google`, `fireworks`, and `openrouter` providers through the proxy, and `--no-proxy` forwards the keys directly. Pi's egress allowlist gains `generativelanguage.googleapis.com`, `api.fireworks.ai`, and `openrouter.ai`. `OPEN_ROUTER_KEY`, orka's original name for the OpenRouter key, is still recognized; the container receives `OPENROUTER_API_KEY`, which pi reads.
 
 - Each session gets a bundled `orka` skill explaining the sandbox to the agent — mounts, shadowed files, egress refusals, the credential proxy — and how the user changes them, with orka's documentation and config templates included. It is mounted read-only at `~/.pi/agent/skills/orka` (pi), `~/.claude/skills/orka` (claude), or `/etc/codex/skills/orka` (codex), hiding an existing `orka/` skill there or in `~/.agents/skills/` for the session. The host copy is never written; an empty `orka/` directory is created in pi's and claude's skills directories as the mount point. See `docs/how-it-works.md`.
 

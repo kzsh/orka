@@ -294,13 +294,30 @@ fn run() -> Result<(), String> {
         cli::Harness::Codex => defaults.codex_path,
     };
 
+    // Provider selection, looked up via Harness::sole_provider: harnesses
+    // that speak to exactly one provider imply it and reject --provider;
+    // pi takes the selection as given, or every provider whose key is set.
+    if let Some(sole) = cli.harness.sole_provider() {
+        if !cli.provider.is_empty() {
+            return Err(format!(
+                "--provider applies to the pi harness only; --harness {} always uses the {} provider.",
+                harness_name(cli.harness),
+                sole.flag_name()
+            ));
+        }
+    }
+    let selected: Vec<cli::Provider> = match cli.harness.sole_provider() {
+        Some(p) => vec![p],
+        None => cli.provider.clone(),
+    };
+
     // Credential proxy, on by default: the listener is owned by its serving
     // thread, which lives (and dies) with this process, i.e. exactly the
     // container run.
     let (mut proxy_env, credential_port) = if cli.no_proxy {
         (None, None)
     } else {
-        match start_credential_proxy(cli.engine, egress_on)? {
+        match start_credential_proxy(cli.engine, egress_on, &selected)? {
             Some((env, port)) => (Some(env), Some(port)),
             None => (None, None),
         }
@@ -323,7 +340,7 @@ fn run() -> Result<(), String> {
             }
             // Codex talks to no proxied provider but OpenAI, so with that key
             // absent there is nothing to route.
-            cli::Harness::Codex if p.openai => {
+            cli::Harness::Codex if p.providers.contains(&cli::Provider::Openai) => {
                 let (host, sandbox) = docker::harness_state_dir(
                     cli::Harness::Codex,
                     harness_config.as_deref(),
@@ -390,6 +407,7 @@ fn run() -> Result<(), String> {
         engine_binary: cli.engine.binary().to_string(),
         backend: cli.engine,
         harness: cli.harness,
+        providers: selected,
         harness_binary,
         no_cache: cli.no_cache,
         dry_run: cli.dry_run,
@@ -425,20 +443,28 @@ fn run() -> Result<(), String> {
 ///
 /// Under egress the proxy binds host loopback only: the sandbox reaches it
 /// through the egress socket, at the forwarder's address.
+fn harness_name(h: cli::Harness) -> &'static str {
+    match h {
+        cli::Harness::Pi => "pi",
+        cli::Harness::Claude => "claude",
+        cli::Harness::Codex => "codex",
+    }
+}
+
 fn start_credential_proxy(
     backend: cli::Backend,
     egress: bool,
+    selected: &[cli::Provider],
 ) -> Result<Option<(docker::ProxyEnv, u16)>, String> {
-    let non_empty = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let anthropic_key = non_empty("ANTHROPIC_API_KEY");
-    let openai_key = non_empty("OPENAI_API_KEY");
-    let gemini_key = non_empty("GEMINI_API_KEY");
-    let fireworks_key = non_empty("FIREWORKS_API_KEY");
-    if anthropic_key.is_none()
-        && openai_key.is_none()
-        && gemini_key.is_none()
-        && fireworks_key.is_none()
-    {
+    // An empty selection means every provider; otherwise only the named ones.
+    // Providers without a host key drop out even when selected.
+    let wanted: Vec<cli::Provider> = cli::Provider::ALL
+        .iter()
+        .copied()
+        .filter(|p| selected.is_empty() || selected.contains(p))
+        .filter(|p| p.host_key().is_some())
+        .collect();
+    if wanted.is_empty() {
         return Ok(None);
     }
 
@@ -451,36 +477,14 @@ fn start_credential_proxy(
     }
 
     let mut upstreams = Vec::new();
-    if let Some(ref key) = anthropic_key {
+    for p in &wanted {
+        let (prefix, base, header, bearer) = p.upstream();
+        let key = p.host_key().unwrap();
         upstreams.push(proxy::Upstream {
-            prefix: "/anthropic",
-            base: "https://api.anthropic.com".to_string(),
-            header: "x-api-key",
-            value: key.clone(),
-        });
-    }
-    if let Some(ref key) = openai_key {
-        upstreams.push(proxy::Upstream {
-            prefix: "/openai",
-            base: "https://api.openai.com".to_string(),
-            header: "authorization",
-            value: format!("Bearer {key}"),
-        });
-    }
-    if let Some(ref key) = gemini_key {
-        upstreams.push(proxy::Upstream {
-            prefix: "/google",
-            base: "https://generativelanguage.googleapis.com".to_string(),
-            header: "x-goog-api-key",
-            value: key.clone(),
-        });
-    }
-    if let Some(ref key) = fireworks_key {
-        upstreams.push(proxy::Upstream {
-            prefix: "/fireworks",
-            base: "https://api.fireworks.ai".to_string(),
-            header: "x-api-key",
-            value: key.clone(),
+            prefix,
+            base: base.to_string(),
+            header,
+            value: if bearer { format!("Bearer {key}") } else { key },
         });
     }
 
@@ -502,17 +506,7 @@ fn start_credential_proxy(
     } else {
         format!("http://orka-proxy.internal:{}", p.port)
     };
-    Ok(Some((
-        docker::ProxyEnv {
-            url,
-            token,
-            anthropic: anthropic_key.is_some(),
-            openai: openai_key.is_some(),
-            gemini: gemini_key.is_some(),
-            fireworks: fireworks_key.is_some(),
-        },
-        p.port,
-    )))
+    Ok(Some((docker::ProxyEnv { url, token, providers: wanted }, p.port)))
 }
 
 /// Build a context snippet that is prepended to the agent's task prompt

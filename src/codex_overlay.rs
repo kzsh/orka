@@ -76,10 +76,7 @@ mod tests {
         ProxyEnv {
             url: "http://orka-proxy.internal:5000".to_string(),
             token: "tok".to_string(),
-            anthropic: false,
-            openai: true,
-            gemini: false,
-            fireworks: false,
+            providers: vec![crate::cli::Provider::Openai],
         }
     }
 

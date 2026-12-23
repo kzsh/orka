@@ -52,6 +52,7 @@ pub fn default_hosts(harness: Harness) -> &'static [&'static str] {
             "api.openai.com",
             "generativelanguage.googleapis.com",
             "api.fireworks.ai",
+            "openrouter.ai",
         ],
         Harness::Claude => &["api.anthropic.com", "statsig.anthropic.com", "sentry.io"],
         Harness::Codex => &[

@@ -34,7 +34,7 @@ echo "ANTHROPIC_API_KEY=$(key_status ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY")"
 echo "OPENAI_API_KEY=$(key_status OPENAI_API_KEY "$OPENAI_API_KEY")"
 echo "GEMINI_API_KEY=$(key_status GEMINI_API_KEY "$GEMINI_API_KEY")"
 echo "FIREWORKS_API_KEY=$(key_status FIREWORKS_API_KEY "$FIREWORKS_API_KEY")"
-echo "OPEN_ROUTER_KEY=$(key_status OPEN_ROUTER_KEY "$OPEN_ROUTER_KEY")"
+echo "OPENROUTER_API_KEY=$(key_status OPENROUTER_API_KEY "$OPENROUTER_API_KEY")"
 if [[ -n $VERBOSE ]]; then
   echo "--- pi diagnostics ---"
   echo "[user settings]"

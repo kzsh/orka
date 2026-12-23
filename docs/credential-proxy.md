@@ -1,13 +1,15 @@
 # Credential proxy
 
-By default, orka keeps provider API keys out of the sandbox. `--no-proxy` restores direct forwarding: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `FIREWORKS_API_KEY`, and `OPEN_ROUTER_KEY` are passed from the host environment into the container, where the agent (and anything it runs) can read them.
+By default, orka keeps provider API keys out of the sandbox. `--no-proxy` restores direct forwarding: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `FIREWORKS_API_KEY`, and `OPENROUTER_API_KEY` are passed from the host environment into the container, where the agent (and anything it runs) can read them.
 
 ```sh
 orka -- "fix the build"             # keys concealed behind the proxy
 orka --no-proxy -- "fix the build"  # keys forwarded directly
 ```
 
-The proxy is skipped when none of `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, and `FIREWORKS_API_KEY` is set on the host. Otherwise, orka never falls back to direct forwarding on its own: where the proxy cannot be set up, the run aborts and names `--no-proxy` as the opt-in. This includes `--engine container`, which cannot reach a host-side proxy.
+`--provider` restricts loading to the named providers; without it, every provider key present in the host environment is loaded. The restriction applies under `--no-proxy` too. The claude and codex harnesses each imply their own provider (`anthropic` and `openai`) and reject `--provider`.
+
+The proxy is skipped when none of `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `FIREWORKS_API_KEY`, and `OPENROUTER_API_KEY` is set on the host. Otherwise, orka never falls back to direct forwarding on its own: where the proxy cannot be set up, the run aborts and names `--no-proxy` as the opt-in. This includes `--engine container`, which cannot reach a host-side proxy.
 
 ## How it works
 
@@ -19,8 +21,9 @@ Before the container starts, orka launches a reverse proxy inside its own proces
 | OpenAI | `OPENAI_API_KEY=<token>`, `OPENAI_BASE_URL=http://orka-proxy.internal:<port>/openai/v1` |
 | Google Gemini | `GEMINI_API_KEY=<token>` |
 | Fireworks | `FIREWORKS_API_KEY=<token>` |
+| OpenRouter | `OPENROUTER_API_KEY=<token>` |
 
-Gemini and Fireworks have no base-URL env override; pi routes them through the proxy via the `models.json` overlay alone.
+Gemini, Fireworks, and OpenRouter have no base-URL env override; pi routes them through the proxy via the `models.json` overlay alone.
 
 `ORKA_PROXY` is also set to the space-separated names of the proxied keys. The container startup banner reports each key as `proxied`, `set`, or `unset`; `set` means the raw credential is readable by the agent and is printed in yellow.
 
@@ -57,7 +60,6 @@ Under `--network host`, the container reaches the proxy through `orka-proxy.inte
 
 ## Limitations
 
-- `OPEN_ROUTER_KEY` has no base-URL env override, so it cannot be routed through the proxy. While the proxy is active it is withheld from the container entirely and OpenRouter models are unavailable; pass `--no-proxy` to use them.
 - The mounted overlay is read-only, so a harness write to its own config file fails inside the container while the proxy is active: `~/.pi/agent/models.json` for pi, `~/.codex/config.toml` for codex.
 - The allowlist sees the `CONNECT` authority, not the encrypted payload. A tunnel to an allowed host can carry a different `Host` header, and a shared CDN that routes on it forwards the request to a destination the allowlist never named, so an allowed host is a channel to any host. See [egress](egress.md).
 - Provider credentials stored inside mounted agent config directories (`~/.pi`, `~/.claude`, `~/.codex`), such as OAuth tokens or `auth.json` keys, are outside the proxy's reach. Shadow those files if they must stay hidden — see [shadow files](shadow-files.md).

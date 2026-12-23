@@ -33,7 +33,7 @@ The built-in hosts cover each harness talking to its provider directly, under an
 
 | Harness | Hosts |
 |---|---|
-| pi | `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `api.fireworks.ai` |
+| pi | `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `api.fireworks.ai`, `openrouter.ai` |
 | claude | `api.anthropic.com`, `statsig.anthropic.com`, `sentry.io` |
 | codex | `api.openai.com`, `auth.openai.com`, `chatgpt.com`, `ab.chatgpt.com` |
 

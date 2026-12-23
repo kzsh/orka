@@ -74,6 +74,7 @@ orka scratchpad
 | `--harness-version` / `-v` | Pin the agent version to install (pi only). |
 | `--harness-config <DIR>` | Use `DIR` on the host for the harness's state instead of `~/.pi`, `~/.claude`, or `~/.codex`. Created if absent; the harness still sees its default path inside the sandbox. |
 | `--preserve-container` | Keep the container after it exits instead of removing it automatically. |
+| `--provider <PROVIDER>` | Load only the named providers' API keys into the container: `anthropic`, `openai`, `gemini`, `fireworks`, `openrouter`. Repeatable. Pi-only; the claude and codex harnesses imply their own provider. Without it, every provider key set in the host environment is loaded. |
 | `--no-proxy` | Forward provider API keys directly into the container instead of concealing them behind the per-run [credential proxy](docs/credential-proxy.md). |
 | `--network <MODE>` | `proxy` (default): no direct network; egress only to allowed hosts through orka's [egress proxy](docs/egress.md). `host`: unrestricted egress. |
 | `--allow-host <HOST[:PORT]>` | Allow egress to `HOST` (ports 80 and 443) or `HOST:PORT`. `*.example.com` matches subdomains. Repeatable. |

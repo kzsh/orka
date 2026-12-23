@@ -135,7 +135,7 @@ fn allowed_host_is_reached_through_the_proxy_and_others_are_refused() {
     );
     assert!(
         text.contains(&format!(
-            "allow=api.anthropic.com,api.openai.com,generativelanguage.googleapis.com,api.fireworks.ai,127.0.0.1:{port}\n"
+            "allow=api.anthropic.com,api.openai.com,generativelanguage.googleapis.com,api.fireworks.ai,openrouter.ai,127.0.0.1:{port}\n"
         )),
         "{text}"
     );

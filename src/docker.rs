@@ -4,7 +4,7 @@ use std::process::{Command, ExitStatus};
 
 use tempfile::TempDir;
 
-use crate::cli::{Backend, Harness};
+use crate::cli::{Backend, Harness, Provider};
 
 // Embed the Docker build context files so the binary is self-contained.
 // These paths are relative to the workspace root (i.e. the directory that
@@ -29,40 +29,27 @@ pub struct ProxyEnv {
     /// e.g. `http://orka-proxy.internal:49152`.
     pub url: String,
     pub token: String,
-    pub anthropic: bool,
-    pub openai: bool,
-    pub gemini: bool,
-    pub fireworks: bool,
+    /// Providers whose keys are behind the proxy, in `Provider::ALL` order.
+    pub providers: Vec<Provider>,
 }
 
 impl ProxyEnv {
-    /// Env vars the sandbox receives in place of real provider keys.  Base-URL
-    /// suffixes mirror each SDK's default: Anthropic's excludes `/v1`,
-    /// OpenAI's includes it.  `ORKA_PROXY` lists the proxied key names,
+    /// Env vars the sandbox receives in place of real provider keys.  The
+    /// base-URL overrides mirror each SDK's default; providers whose SDK has
+    /// no env override (pi's Gemini, Fireworks, OpenRouter) are routed by the
+    /// models.json overlay alone.  `ORKA_PROXY` lists the proxied key names,
     /// space-separated, so the entrypoint banner can report each key as
     /// `proxied` rather than `set`.
     pub fn env_pairs(&self) -> Vec<(String, String)> {
         let mut pairs = Vec::new();
         let mut proxied = Vec::new();
-        if self.anthropic {
-            pairs.push((s("ANTHROPIC_API_KEY"), self.token.clone()));
-            pairs.push((s("ANTHROPIC_BASE_URL"), format!("{}/anthropic", self.url)));
-            proxied.push("ANTHROPIC_API_KEY");
-        }
-        if self.openai {
-            pairs.push((s("OPENAI_API_KEY"), self.token.clone()));
-            pairs.push((s("OPENAI_BASE_URL"), format!("{}/openai/v1", self.url)));
-            proxied.push("OPENAI_API_KEY");
-        }
-        // Gemini and Fireworks have no base-URL env override pi honors; the
-        // models.json overlay routes them.
-        if self.gemini {
-            pairs.push((s("GEMINI_API_KEY"), self.token.clone()));
-            proxied.push("GEMINI_API_KEY");
-        }
-        if self.fireworks {
-            pairs.push((s("FIREWORKS_API_KEY"), self.token.clone()));
-            proxied.push("FIREWORKS_API_KEY");
+        for p in &self.providers {
+            pairs.push((s(p.env_key()), self.token.clone()));
+            if let Some(var) = p.base_url_env() {
+                let (prefix, _, _, _) = p.upstream();
+                pairs.push((s(var), format!("{}/{}{}", self.url, prefix, p.pi_base_path())));
+            }
+            proxied.push(p.env_key());
         }
         pairs.push((s("ORKA_PROXY"), proxied.join(" ")));
         pairs
@@ -84,6 +71,9 @@ pub struct RunConfig {
     pub engine_binary: String,
     pub backend: Backend,
     pub harness: Harness,
+    /// `--provider` selection.  Empty means every provider whose key is set
+    /// in the host environment is loaded; otherwise only the named ones.
+    pub providers: Vec<Provider>,
     pub no_cache: bool,
     pub dry_run: bool,
     pub verbose: bool,
@@ -745,8 +735,7 @@ fn run_codex_command_args(
 /// Provider credential env vars.  Without the proxy, host keys are forwarded
 /// verbatim.  With it, the container gets the per-run token in place of each
 /// key plus a base-URL override routing that provider through the proxy.
-/// OPEN_ROUTER_KEY has no base-URL env override, so it is forwarded only in
-/// the direct mode and withheld entirely under the proxy.
+/// `cfg.providers` narrows both modes; empty means every provider.
 fn push_credential_env(cmd: &mut Vec<String>, cfg: &RunConfig) {
     let mut env = |k: String, v: String| {
         cmd.push(s("--env"));
@@ -759,14 +748,13 @@ fn push_credential_env(cmd: &mut Vec<String>, cfg: &RunConfig) {
             }
         }
         None => {
-            for key in [
-                "ANTHROPIC_API_KEY",
-                "OPENAI_API_KEY",
-                "OPEN_ROUTER_KEY",
-                "GEMINI_API_KEY",
-                "FIREWORKS_API_KEY",
-            ] {
-                env(s(key), std::env::var(key).unwrap_or_default());
+            let selected: Vec<Provider> = if cfg.providers.is_empty() {
+                Provider::ALL.to_vec()
+            } else {
+                cfg.providers.clone()
+            };
+            for p in &selected {
+                env(s(p.env_key()), p.host_key().unwrap_or_default());
             }
         }
     }
@@ -1106,6 +1094,7 @@ mod tests {
             engine_binary: "docker".to_string(),
             backend: Backend::Docker,
             harness,
+            providers: vec![],
             no_cache: false,
             dry_run: false,
             verbose: false,
@@ -1553,10 +1542,7 @@ mod tests {
         cfg.proxy = Some(ProxyEnv {
             url: "http://orka-proxy.internal:5000".to_string(),
             token: "tok".to_string(),
-            anthropic: true,
-            openai: false,
-            gemini: false,
-            fireworks: false,
+            providers: vec![Provider::Anthropic],
         });
         let cmd = run_pi_command_args("orka:latest", 1000, 1000, ALL_CAPS, &cfg).unwrap();
 
@@ -1565,8 +1551,37 @@ mod tests {
         assert!(cmd
             .contains(&"ANTHROPIC_BASE_URL=http://orka-proxy.internal:5000/anthropic".to_string()));
         assert!(!cmd.iter().any(|a| a.starts_with("OPENAI_API_KEY=")));
-        assert!(!cmd.iter().any(|a| a.starts_with("OPEN_ROUTER_KEY=")));
+        assert!(!cmd.iter().any(|a| a.starts_with("OPENROUTER_API_KEY=")));
         assert!(cmd.contains(&"ORKA_PROXY=ANTHROPIC_API_KEY".to_string()));
+    }
+
+    /// In direct mode, `--provider` narrows the forwarded keys to the named
+    /// providers; without it, every known key is forwarded.
+    #[test]
+    fn direct_mode_forwards_only_selected_providers() {
+        let mut cfg = make_cfg(Harness::Pi);
+        cfg.providers = vec![Provider::Gemini];
+        let cmd = run_pi_command_args("orka:latest", 1000, 1000, ALL_CAPS, &cfg).unwrap();
+        assert!(cmd.iter().any(|a| a.starts_with("GEMINI_API_KEY=")));
+        assert!(!cmd.iter().any(|a| a.starts_with("ANTHROPIC_API_KEY=")));
+        assert!(!cmd.iter().any(|a| a.starts_with("OPENAI_API_KEY=")));
+        assert!(!cmd.iter().any(|a| a.starts_with("FIREWORKS_API_KEY=")));
+        assert!(!cmd.iter().any(|a| a.starts_with("OPENROUTER_API_KEY=")));
+
+        let cfg = make_cfg(Harness::Pi);
+        let cmd = run_pi_command_args("orka:latest", 1000, 1000, ALL_CAPS, &cfg).unwrap();
+        for key in [
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "GEMINI_API_KEY",
+            "FIREWORKS_API_KEY",
+        ] {
+            assert!(
+                cmd.iter().any(|a| a.starts_with(&format!("{key}="))),
+                "missing {key} in {cmd:?}"
+            );
+        }
     }
 
     fn egress(hosts: &[&str]) -> Egress {
@@ -1591,10 +1606,7 @@ mod tests {
             cfg.proxy = Some(ProxyEnv {
                 url: "http://127.0.0.1:3128".to_string(),
                 token: "tok".to_string(),
-                anthropic: true,
-                openai: true,
-                gemini: false,
-                fireworks: false,
+                providers: vec![Provider::Anthropic, Provider::Openai],
             });
             let cmd = match harness {
                 Harness::Pi => run_pi_command_args("img", 1000, 1000, ALL_CAPS, &cfg),

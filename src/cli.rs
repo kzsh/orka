@@ -49,13 +49,131 @@ impl Backend {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Harness {
-    /// pi coding agent (default)
     #[default]
     Pi,
     /// Anthropic claude-code
     Claude,
     /// OpenAI codex
     Codex,
+}
+
+impl Harness {
+    /// The single provider this harness talks to.  `None` is pi, which takes
+    /// `--provider` or loads every provider whose key is set; the other
+    /// harnesses imply their provider and reject `--provider`.
+    pub fn sole_provider(self) -> Option<Provider> {
+        match self {
+            Harness::Pi => None,
+            Harness::Claude => Some(Provider::Anthropic),
+            Harness::Codex => Some(Provider::Openai),
+        }
+    }
+}
+
+/// A hosted provider whose API key orka can load into the sandbox.  This is
+/// the single table of per-provider facts: the host env var holding the key,
+/// the credential-proxy upstream, and the shape of pi's built-in catalog
+/// entry, which the models.json overlay must mirror.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Provider {
+    Anthropic,
+    Openai,
+    Gemini,
+    Fireworks,
+    Openrouter,
+}
+
+impl Provider {
+    /// The value `--provider` accepts for this variant.
+    pub fn flag_name(self) -> String {
+        self.to_possible_value().expect("all variants have values").get_name().to_string()
+    }
+
+    /// Every provider, in a stable order.
+    pub const ALL: &'static [Provider] = &[
+        Provider::Anthropic,
+        Provider::Openai,
+        Provider::Gemini,
+        Provider::Fireworks,
+        Provider::Openrouter,
+    ];
+
+    /// Host env var holding this provider's API key.
+    pub fn env_key(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "ANTHROPIC_API_KEY",
+            Provider::Openai => "OPENAI_API_KEY",
+            Provider::Gemini => "GEMINI_API_KEY",
+            Provider::Fireworks => "FIREWORKS_API_KEY",
+            Provider::Openrouter => "OPENROUTER_API_KEY",
+        }
+    }
+
+    /// This provider's key from the host environment, or `None` when unset
+    /// or empty.
+    pub fn host_key(self) -> Option<String> {
+        let non_empty =
+            |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let key = non_empty(self.env_key());
+        if key.is_none() && self == Provider::Openrouter {
+            // OPEN_ROUTER_KEY is orka's original name for the same key;
+            // pi reads OPENROUTER_API_KEY.
+            return non_empty("OPEN_ROUTER_KEY");
+        }
+        key
+    }
+
+    /// Provider id in pi's `models.json`, which differs from the flag value
+    /// for Gemini.
+    pub fn pi_id(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "anthropic",
+            Provider::Openai => "openai",
+            Provider::Gemini => "google",
+            Provider::Fireworks => "fireworks",
+            Provider::Openrouter => "openrouter",
+        }
+    }
+
+    /// Path pi's built-in catalog includes in the provider's base URL, so
+    /// proxy routes mirror the catalog exactly.
+    pub fn pi_base_path(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "",
+            Provider::Openai => "/v1",
+            Provider::Gemini => "/v1beta",
+            Provider::Fireworks => "/inference",
+            Provider::Openrouter => "/api/v1",
+        }
+    }
+
+    /// Env var overriding this provider's base URL, when its SDK reads one.
+    /// Only claude and codex take that route; pi uses the models.json
+    /// overlay instead.
+    pub fn base_url_env(self) -> Option<&'static str> {
+        match self {
+            Provider::Anthropic => Some("ANTHROPIC_BASE_URL"),
+            Provider::Openai => Some("OPENAI_BASE_URL"),
+            _ => None,
+        }
+    }
+
+    /// Credential-proxy upstream: path prefix, origin, credential header,
+    /// and whether the key is sent Bearer-prefixed.
+    pub fn upstream(self) -> (&'static str, &'static str, &'static str, bool) {
+        match self {
+            Provider::Anthropic => ("anthropic", "https://api.anthropic.com", "x-api-key", false),
+            Provider::Openai => ("openai", "https://api.openai.com", "authorization", true),
+            Provider::Gemini => (
+                "google",
+                "https://generativelanguage.googleapis.com",
+                "x-goog-api-key",
+                false,
+            ),
+            Provider::Fireworks => ("fireworks", "https://api.fireworks.ai", "x-api-key", false),
+            Provider::Openrouter => ("openrouter", "https://openrouter.ai", "authorization", true),
+        }
+    }
 }
 
 /// How the sandbox reaches the network.
@@ -132,9 +250,15 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub preserve_container: bool,
 
+    /// Load only the named providers' API keys into the container.  Repeatable.
+    /// Pi-only: the claude and codex harnesses each assume their own provider
+    /// and reject this flag.  Without this flag, every provider key present
+    /// in the host environment is loaded.
+    #[arg(long, value_name = "PROVIDER", value_enum, global = true)]
+    pub provider: Vec<Provider>,
+
     /// Forward provider API keys directly into the container instead of
-    /// concealing them behind the per-run credential proxy. Also restores
-    /// OPEN_ROUTER_KEY forwarding, which the proxy cannot cover.
+    /// concealing them behind the per-run credential proxy.
     #[arg(long, global = true)]
     pub no_proxy: bool,
 

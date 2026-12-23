@@ -146,14 +146,13 @@ fn build_command(cfg: &RunConfig) -> Result<Vec<String>, String> {
             }
         }
         None => {
-            for key in [
-                "ANTHROPIC_API_KEY",
-                "OPENAI_API_KEY",
-                "OPEN_ROUTER_KEY",
-                "GEMINI_API_KEY",
-                "FIREWORKS_API_KEY",
-            ] {
-                setenv(&mut cmd, key, &std::env::var(key).unwrap_or_default());
+            let selected: Vec<crate::cli::Provider> = if cfg.providers.is_empty() {
+                crate::cli::Provider::ALL.to_vec()
+            } else {
+                cfg.providers.clone()
+            };
+            for p in &selected {
+                setenv(&mut cmd, p.env_key(), &p.host_key().unwrap_or_default());
             }
         }
     }
@@ -484,6 +483,7 @@ mod tests {
         let cfg = RunConfig {
             engine_binary: s("bwrap"),
             harness,
+            providers: vec![],
             no_cache: false,
             dry_run: false,
             verbose: false,
@@ -626,10 +626,7 @@ mod tests {
         cfg.proxy = Some(crate::docker::ProxyEnv {
             url: "http://127.0.0.1:5000".to_string(),
             token: "tok".to_string(),
-            anthropic: false,
-            openai: true,
-            gemini: false,
-            fireworks: false,
+            providers: vec![crate::cli::Provider::Openai],
         });
         let cmd = build_command(&cfg).unwrap();
         let found = cmd.windows(3).any(|w| {

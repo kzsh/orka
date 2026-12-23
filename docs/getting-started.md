@@ -39,7 +39,7 @@ All three harnesses read API keys from your host environment. orka passes the fo
 | `OPENAI_API_KEY` | `codex` harness (required); `pi` harness when running OpenAI models |
 | `GEMINI_API_KEY` | `pi` harness when running Gemini models |
 | `FIREWORKS_API_KEY` | `pi` harness when running Fireworks models |
-| `OPEN_ROUTER_KEY` | `pi` harness when routing through OpenRouter |
+| `OPENROUTER_API_KEY` | `pi` harness when routing through OpenRouter |
 
 Export the relevant key(s) in your shell profile (`~/.bashrc`, `~/.zshrc`, etc.):
 
@@ -48,10 +48,10 @@ export ANTHROPIC_API_KEY=sk-ant-...
 export OPENAI_API_KEY=sk-...
 export GEMINI_API_KEY=AIza...
 export FIREWORKS_API_KEY=fw_...
-export OPEN_ROUTER_KEY=sk-or-...
+export OPENROUTER_API_KEY=sk-or-...
 ```
 
-orka reads these from your environment at runtime — you do not need to write them into any config file.
+orka reads these from your environment at runtime — you do not need to write them into any config file. `OPEN_ROUTER_KEY`, orka's original name for the OpenRouter key, is still recognized.
 
 For any other credentials a model or provider requires, export them in your shell profile and pass them through with `--env`:
 
