@@ -11,10 +11,14 @@
 # Versions with a pre-release suffix (0.2.0-rc1) are published as GitHub
 # pre-releases and never marked Latest.
 #
-# Published versions are immutable: if the release already exists the
-# script exits without uploading.  It refuses to run unless the working
-# tree is clean and HEAD is the commit that changed the version, and it
-# tags HEAD locally and on GitHub, so HEAD must already be pushed.
+# Stable releases are immutable: if the release already exists the script
+# exits without uploading.  Pre-releases (a '-suffix' version, e.g.
+# 0.4.0-rc1) are replaceable: re-running the script re-uploads the assets
+# to the existing release and moves its tag to HEAD, so an rc can be
+# iterated without a version bump.  The script refuses to run unless the
+# working tree is clean; for a new version, HEAD must also be the commit
+# that changed the version.  It tags HEAD locally and on GitHub, so HEAD
+# must already be pushed.
 #
 # Prerequisites:
 #   - gh (GitHub CLI): https://cli.github.com
@@ -45,28 +49,46 @@ cargo_version() { grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/'; }
 VERSION="$(cargo_version < Cargo.toml)"
 TAG="v$VERSION"
 
+# Pre-releases are replaceable; stable releases are immutable.
+if [[ "$VERSION" == *-* ]]; then
+    replace=1
+else
+    replace=0
+fi
+
 if [[ -n "$(git status --porcelain)" ]]; then
     echo "error: working tree has uncommitted changes; commit or stash before publishing."
     exit 1
 fi
-# A root commit has no parent to compare against and counts as the bump.
-if git rev-parse -q --verify HEAD~1 >/dev/null; then
-    PREV_VERSION="$(git show HEAD~1:Cargo.toml | cargo_version)"
-    if [[ "$PREV_VERSION" == "$VERSION" ]]; then
-        echo "error: HEAD does not change the version in Cargo.toml (still $VERSION);"
-        echo "       publish must run on the version-bump commit."
+
+release_exists=0
+if gh release view "$TAG" --repo "$REPO" &>/dev/null; then
+    release_exists=1
+fi
+
+if [[ $replace -eq 0 ]]; then
+    # A root commit has no parent to compare against and counts as the bump.
+    if git rev-parse -q --verify HEAD~1 >/dev/null; then
+        PREV_VERSION="$(git show HEAD~1:Cargo.toml | cargo_version)"
+        if [[ "$PREV_VERSION" == "$VERSION" ]]; then
+            echo "error: HEAD does not change the version in Cargo.toml (still $VERSION);"
+            echo "       publish must run on the version-bump commit."
+            exit 1
+        fi
+    fi
+    if [[ $release_exists -eq 1 ]]; then
+        echo "$TAG already exists on $REPO; bump the version to publish. Nothing uploaded."
+        exit 0
+    fi
+    # Checked before upload so a stale local tag cannot leave a published
+    # release with no matching tag.
+    if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null &&
+        [[ "$(git rev-parse "$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+        echo "error: local tag $TAG exists on another commit; delete it or bump the version."
         exit 1
     fi
-fi
-if gh release view "$TAG" --repo "$REPO" &>/dev/null; then
-    echo "$TAG already exists on $REPO; bump the version to publish. Nothing uploaded."
-    exit 0
-fi
-# Checked before upload so a stale local tag cannot leave a published
-# release with no matching tag.
-if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null &&
-    [[ "$(git rev-parse "$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
-    echo "error: local tag $TAG exists on another commit; delete it or bump the version."
+elif [[ $release_exists -eq 0 ]]; then
+    echo "error: $TAG does not exist on $REPO; this version has not been published yet."
     exit 1
 fi
 
@@ -124,19 +146,40 @@ for f in "${artifacts[@]}"; do
 done
 echo ""
 
-# Without --target, gh creates a missing tag from the default branch tip
-# instead of HEAD.
-gh release create "$TAG" \
-    --repo "$REPO" \
-    --target "$(git rev-parse HEAD)" \
-    --title "$TAG" \
-    --notes '' \
-    "${release_flags[@]}" \
-    "${artifacts[@]}"
+HEAD_SHA="$(git rev-parse HEAD)"
 
-if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-    git tag "$TAG"
+if [[ $replace -eq 1 && $release_exists -eq 1 ]]; then
+    # Replace mode: overwrite the existing pre-release's assets.  SHA256SUMS
+    # is part of the artifact list, so sums and binaries stay consistent.
+    gh release upload "$TAG" --repo "$REPO" --clobber "${artifacts[@]}"
+
+    # Move the tag to HEAD when the republish carries new commits.  A
+    # lightweight tag on GitHub is a ref straight to the commit; the PATCH
+    # fails if HEAD is not pushed, the same precondition as the first
+    # publish.
+    remote_sha="$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)"
+    if [[ -n "$remote_sha" && "$remote_sha" != "$HEAD_SHA" ]]; then
+        gh api -X PATCH "repos/$REPO/git/ref/tags/$TAG" -f sha="$HEAD_SHA" >/dev/null
+        gh release edit "$TAG" --repo "$REPO" --target "$HEAD_SHA" >/dev/null
+    fi
+
+    git tag -f "$TAG" >/dev/null
+    echo "Replaced assets of pre-release $TAG on $REPO"
+else
+    # Without --target, gh creates a missing tag from the default branch tip
+    # instead of HEAD.
+    gh release create "$TAG" \
+        --repo "$REPO" \
+        --target "$HEAD_SHA" \
+        --title "$TAG" \
+        --notes '' \
+        "${release_flags[@]}" \
+        "${artifacts[@]}"
+
+    if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+        git tag "$TAG"
+    fi
+    echo "Tagged local commit $(git rev-parse --short HEAD) as $TAG"
 fi
-echo "Tagged local commit $(git rev-parse --short HEAD) as $TAG"
 
 echo "Published: https://github.com/$REPO/releases/tag/$TAG"
