@@ -47,7 +47,7 @@ impl ProxyEnv {
             pairs.push((s(p.env_key()), self.token.clone()));
             if let Some(var) = p.base_url_env() {
                 let (prefix, _, _, _) = p.upstream();
-                pairs.push((s(var), format!("{}/{}{}", self.url, prefix, p.pi_base_path())));
+                pairs.push((s(var), format!("{}{prefix}{}", self.url, p.pi_base_path())));
             }
             proxied.push(p.env_key());
         }

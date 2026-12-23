@@ -92,7 +92,7 @@ fn routes(proxy: &ProxyEnv) -> Vec<(&'static str, String)> {
         .iter()
         .map(|p| {
             let (prefix, _, _, _) = p.upstream();
-            (p.pi_id(), format!("{}/{}{}", proxy.url, prefix, p.pi_base_path()))
+            (p.pi_id(), format!("{}{prefix}{}", proxy.url, p.pi_base_path()))
         })
         .collect()
 }

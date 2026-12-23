@@ -2,6 +2,8 @@
 
 ## latest
 
+- Fixed the credential proxy rejecting every request with `no upstream for this path`: the provider table's path prefixes lost their leading slash, so proxy routing never matched for any provider. The proxy's 404 now names the rejected path.
+
 - `--provider` restricts key loading to the named providers (`anthropic`, `openai`, `gemini`, `fireworks`, `openrouter`), repeatable. Without it, orka loads every provider key present in the host environment, as before. The restriction covers both proxied and `--no-proxy` direct forwarding. The claude and codex harnesses each imply their own provider (`anthropic` and `openai`), load no other provider keys, and reject `--provider`.
 
 - The pi harness supports Google Gemini, Fireworks, and OpenRouter models. `GEMINI_API_KEY`, `FIREWORKS_API_KEY`, and `OPENROUTER_API_KEY` on the host are proxied like the Anthropic and OpenAI keys: the container receives the per-run token, pi's `models.json` overlay routes the `google`, `fireworks`, and `openrouter` providers through the proxy, and `--no-proxy` forwards the keys directly. Pi's egress allowlist gains `generativelanguage.googleapis.com`, `api.fireworks.ai`, and `openrouter.ai`. `OPEN_ROUTER_KEY`, orka's original name for the OpenRouter key, is still recognized; the container receives `OPENROUTER_API_KEY`, which pi reads.

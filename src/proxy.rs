@@ -144,7 +144,11 @@ fn handle(mut request: tiny_http::Request, token: &str, upstreams: &[Upstream]) 
 
     let path = request.url().to_string();
     let Some((upstream, rest)) = route(upstreams, &path) else {
-        respond_text(request, 404, "orka proxy: no upstream for this path");
+        respond_text(
+            request,
+            404,
+            &format!("orka proxy: no upstream for this path: {path}"),
+        );
         return;
     };
     let url = format!("{}{}", upstream.base, rest);
@@ -350,6 +354,22 @@ mod tests {
     }
 
     #[test]
+    /// A real pi request path for Gemini: the match must survive the ':'
+    /// method segment and the query string.
+    #[test]
+    fn route_matches_streaming_gemini_paths() {
+        let upstreams = vec![Upstream {
+            prefix: "/google",
+            base: "http://x".to_string(),
+            header: "x-goog-api-key",
+            value: String::new(),
+        }];
+        let path = "/google/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse";
+        let (u, rest) = route(&upstreams, path).unwrap();
+        assert_eq!(rest, "/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse");
+        assert_eq!(u.header, "x-goog-api-key");
+    }
+
     fn route_requires_a_path_boundary() {
         let upstreams = vec![Upstream {
             prefix: "/anthropic",

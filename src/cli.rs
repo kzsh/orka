@@ -158,20 +158,21 @@ impl Provider {
         }
     }
 
-    /// Credential-proxy upstream: path prefix, origin, credential header,
-    /// and whether the key is sent Bearer-prefixed.
+    /// Credential-proxy upstream: path prefix (leading slash, the form
+    /// `route()` matches against), origin, credential header, and whether
+    /// the key is sent Bearer-prefixed.
     pub fn upstream(self) -> (&'static str, &'static str, &'static str, bool) {
         match self {
-            Provider::Anthropic => ("anthropic", "https://api.anthropic.com", "x-api-key", false),
-            Provider::Openai => ("openai", "https://api.openai.com", "authorization", true),
+            Provider::Anthropic => ("/anthropic", "https://api.anthropic.com", "x-api-key", false),
+            Provider::Openai => ("/openai", "https://api.openai.com", "authorization", true),
             Provider::Gemini => (
-                "google",
+                "/google",
                 "https://generativelanguage.googleapis.com",
                 "x-goog-api-key",
                 false,
             ),
-            Provider::Fireworks => ("fireworks", "https://api.fireworks.ai", "x-api-key", false),
-            Provider::Openrouter => ("openrouter", "https://openrouter.ai", "authorization", true),
+            Provider::Fireworks => ("/fireworks", "https://api.fireworks.ai", "x-api-key", false),
+            Provider::Openrouter => ("/openrouter", "https://openrouter.ai", "authorization", true),
         }
     }
 }
@@ -347,4 +348,20 @@ pub enum ConfigCommand {
 
     /// Print the paths orka reads configuration from.
     Path,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// route() strips the prefix from request paths, which always begin with
+    /// '/'; a prefix without the leading slash never matches, and every
+    /// request for that provider 404s at the proxy.
+    #[test]
+    fn upstream_prefixes_are_rooted() {
+        for p in Provider::ALL {
+            let (prefix, _, _, _) = p.upstream();
+            assert!(prefix.starts_with('/'), "{p:?} prefix {prefix:?}");
+        }
+    }
 }
