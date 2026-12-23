@@ -16,9 +16,9 @@
 # 0.4.0-rc1) are replaceable: re-running the script re-uploads the assets
 # to the existing release and moves its tag to HEAD, so an rc can be
 # iterated without a version bump.  The script refuses to run unless the
-# working tree is clean; for a new version, HEAD must also be the commit
-# that changed the version.  It tags HEAD locally and on GitHub, so HEAD
-# must already be pushed.
+# working tree is clean; for a new version, the version must have been
+# introduced somewhere in the branch's history.  It tags HEAD locally and
+# on GitHub, so HEAD must already be pushed.
 #
 # Prerequisites:
 #   - gh (GitHub CLI): https://cli.github.com
@@ -74,12 +74,21 @@ elif [[ $replace -eq 0 && $release_exists -eq 1 ]]; then
     echo "$TAG already exists on $REPO; bump the version to publish. Nothing uploaded."
     exit 0
 else
-    # A root commit has no parent to compare against and counts as the bump.
+    # The version must have been introduced somewhere in this branch's
+    # history.  Publishing immediately after the bump commit is the
+    # convention, but tooling or doc commits between bump and publish are
+    # harmless: the artifacts still carry this version.
     if git rev-parse -q --verify HEAD~1 >/dev/null; then
-        PREV_VERSION="$(git show HEAD~1:Cargo.toml | cargo_version)"
-        if [[ "$PREV_VERSION" == "$VERSION" ]]; then
-            echo "error: HEAD does not change the version in Cargo.toml (still $VERSION);"
-            echo "       publish must run on the version-bump commit."
+        introduced=0
+        for c in $(git rev-list HEAD -- Cargo.toml); do
+            if [[ "$(git show "$c:Cargo.toml" | cargo_version)" != "$VERSION" ]]; then
+                introduced=1
+                break
+            fi
+        done
+        if [[ $introduced -eq 0 ]]; then
+            echo "error: no commit in this branch's history introduced version $VERSION;"
+            echo "       bump Cargo.toml and commit before publishing."
             exit 1
         fi
     fi
